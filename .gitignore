@@ -1,0 +1,14 @@
+# Build output
+/devtote
+/dist/
+/build/
+*.app
+
+# Go
+/vendor/
+
+# The development bundle of `mygo dev`
+.mygo/
+
+# macOS metadata
+.DS_Store

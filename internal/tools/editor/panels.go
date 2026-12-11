@@ -1,0 +1,477 @@
+package editor
+
+import (
+	"strings"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/Marlowick/DevTote/internal/l10n"
+	"github.com/Marlowick/DevTote/internal/tools/editor/imagepanel"
+)
+
+// panelKind names the panels a tab can show beside its text: one at a time,
+// since a tab has one right half.
+type panelKind int
+
+const (
+	panelNone panelKind = iota
+	panelJQ
+	panelRegex
+	panelURL
+	panelQR
+	panelCodec
+	panelConvert
+	panelMermaid
+	panelPlantUML
+	panelCurl
+)
+
+// Trigger says where a tool's command appears. A tool lists its own entry
+// points, so that a command can live in the palette, in the editor's
+// context menu, or in both.
+type Trigger uint8
+
+const (
+	// TriggerPalette lists the tool in the command palette, opened by the
+	// editor's whole document.
+	TriggerPalette Trigger = 1 << iota
+	// TriggerContextMenu lists the tool in the editor's context menu,
+	// opened by the selection when one exists and the document otherwise.
+	TriggerContextMenu
+)
+
+// allTriggers is both entry points, which the text tools offer.
+const allTriggers = TriggerPalette | TriggerContextMenu
+
+// panelSpec is one tool's command entry, in one place: its stable name, the
+// modes it is available in, and where it can be opened from. The palette,
+// the context menu and the restored panel all read this table instead of
+// keeping their own lists.
+type panelSpec struct {
+	kind      panelKind
+	name      string
+	triggers  Trigger
+	available func(Mode) bool
+}
+
+// panelSpecs is the half-screen tools in the order their commands are
+// listed. A mode that is not Calc has a document for a tool to read; jq
+// reads JSON, the diagram tools read Markdown and plain text, and curl reads
+// plain text. A tool that can read any text reads a selection too.
+var panelSpecs = []panelSpec{
+	{kind: panelURL, name: "url", triggers: allTriggers, available: func(m Mode) bool { return m != Calc }},
+	{kind: panelCodec, name: "base64", triggers: allTriggers, available: func(m Mode) bool { return m != Calc }},
+	{kind: panelConvert, name: "convert", triggers: allTriggers, available: func(m Mode) bool { return m != Calc }},
+	{kind: panelRegex, name: "regex", triggers: allTriggers, available: func(m Mode) bool { return m != Calc }},
+	{kind: panelJQ, name: "jq", triggers: allTriggers, available: func(m Mode) bool { return m == JSON }},
+	{kind: panelMermaid, name: "mermaid", triggers: allTriggers, available: func(m Mode) bool { return m == Markdown || m == Plain }},
+	{kind: panelPlantUML, name: "plantuml", triggers: allTriggers, available: func(m Mode) bool { return m == Markdown || m == Plain }},
+	{kind: panelQR, name: "qr", triggers: allTriggers, available: func(m Mode) bool { return m != Calc }},
+	{kind: panelCurl, name: "curl", triggers: allTriggers, available: func(m Mode) bool { return m == Plain }},
+}
+
+// specFor returns the spec of a panel kind.
+func specFor(k panelKind) (panelSpec, bool) {
+	for _, spec := range panelSpecs {
+		if spec.kind == k {
+			return spec, true
+		}
+	}
+	return panelSpec{}, false
+}
+
+// specNamed returns the spec a stable panel name names.
+func specNamed(name string) (panelSpec, bool) {
+	for _, spec := range panelSpecs {
+		if spec.name == name {
+			return spec, true
+		}
+	}
+	return panelSpec{}, false
+}
+
+// title returns the localized command title of a tool.
+func (s panelSpec) title() string { return l10n.T("panel." + s.name + ".title") }
+
+// detail says what a tool does, as a command's second line.
+func (s panelSpec) detail() string { return l10n.T("panel." + s.name + ".detail") }
+
+// name returns the stable panel ID used by commands and tests.
+func (k panelKind) name() string {
+	spec, ok := specFor(k)
+	if !ok {
+		return ""
+	}
+	return spec.name
+}
+
+// title returns the localized panel name without changing its stable ID.
+func (k panelKind) title() string {
+	spec, ok := specFor(k)
+	if !ok {
+		return ""
+	}
+	return spec.title()
+}
+
+// togglePanel shows the panel with the editor's whole text, or hides it
+// when it was the one shown. The palette and the status bar use this: their
+// command reads the current tab's editor.
+func (t *Tab) togglePanel(k panelKind) {
+	if k == panelNone {
+		return
+	}
+	if t.panel == k {
+		t.closePanel()
+		return
+	}
+	t.openPanel(k, panelInput{source: inputEditor})
+}
+
+// openPanel shows the tool k with input. Reopening the same tool with a new
+// input changes what it reads rather than closing it, as a context-menu
+// command does when the panel is already open.
+func (t *Tab) openPanel(k panelKind, input panelInput) {
+	if k == panelNone {
+		return
+	}
+	t.panel = k
+	t.panelInput = input
+	if k != panelJQ {
+		t.jq.Stop()
+	}
+}
+
+// closePanel puts the tool away and gives the document the whole tab again.
+func (t *Tab) closePanel() {
+	t.panel = panelNone
+	t.panelInput = panelInput{source: inputEditor}
+	t.jq.Stop()
+}
+
+// panelInputSource says what a tool reads: the whole editor, or the text
+// selected in it when the tool was opened.
+type panelInputSource uint8
+
+const (
+	inputEditor panelInputSource = iota
+	inputSelection
+)
+
+// panelInput is a tool's input. The editor's text is read live, since the
+// panel sits beside what is being edited; a selection is a snapshot, with
+// the range it covered, so that a tool that writes back can put its answer
+// where the text came from.
+type panelInput struct {
+	source     panelInputSource
+	text       string
+	start, end int
+	// The source lines make the snapshot visible after the editor's
+	// selection has moved somewhere else.
+	startLine, endLine int
+}
+
+// label names the input for the panel's heading.
+func (input panelInput) label() string {
+	key := "panel.source.editor"
+	if input.source == inputSelection {
+		key = "panel.source.selection"
+	}
+	return l10n.Tf("panel.source.label", map[string]any{"source": l10n.T(key)})
+}
+
+// description shows the captured selection's content and location, not
+// merely the word "selection": a later selection in the editor must not
+// make it look as though the tool is reading that new range.
+func (input panelInput) description() string {
+	if input.source != inputSelection || input.text == "" {
+		return ""
+	}
+	text := strings.ReplaceAll(input.text, "\r", `\r`)
+	text = strings.ReplaceAll(text, "\n", `\n`)
+	text = strings.ReplaceAll(text, "\t", `\t`)
+	if utf8.RuneCountInString(text) > 160 {
+		runes := []rune(text)
+		text = string(runes[:160]) + "…"
+	}
+	return l10n.Tf("panel.source.selectionDetail", map[string]any{
+		"text":  text,
+		"count": utf8.RuneCountInString(input.text),
+		"lines": l10n.Tf("panel.source.lines", map[string]any{"start": input.startLine, "end": input.endLine}),
+	})
+}
+
+// panelText returns what the open tool reads.
+func (t *Tab) panelText() string {
+	if t.panelInput.source == inputSelection {
+		return t.panelInput.text
+	}
+	return t.buf.String()
+}
+
+// selectedInput returns the newest selection as a tool input, if it has
+// text. The selection is the unit a context-menu command reads: the
+// document when there is nothing selected.
+func (t *Tab) selectedInput() (panelInput, bool) {
+	sel := t.state.Selection()
+	if sel.Empty() {
+		return panelInput{}, false
+	}
+	text := t.buf.String()
+	start, end := max(0, sel.Start()), min(len(text), sel.End())
+	if start >= end {
+		return panelInput{}, false
+	}
+	return panelInput{
+		source:    inputSelection,
+		text:      text[start:end],
+		start:     start,
+		end:       end,
+		startLine: strings.Count(text[:start], "\n") + 1,
+		endLine:   strings.Count(text[:end], "\n") + 1,
+	}, true
+}
+
+// contextInput is what a context-menu command reads: the selected text
+// when there is a selection, and the current editor otherwise.
+func (t *Tab) contextInput() panelInput {
+	if selected, ok := t.selectedInput(); ok {
+		return selected
+	}
+	return panelInput{source: inputEditor}
+}
+
+// viewPanel builds the text and the panel shown beside it.
+//
+// With no panel the text has the tab: a tool closes rather than leaving an
+// empty half.
+func (t *Tab) viewPanel(c *ui.Context) {
+	if t.panel == panelNone {
+		t.editorView(c, "source").Fill()
+		return
+	}
+	sideBySide(c, "panel-split", &t.share,
+		func() {
+			t.editorView(c, "source").Fill()
+		},
+		func() {
+			ui.Column(c.Key("panel")).Fill().Children(func() {
+				toolTitle(c, t.panel.title(), t.panelInput.label(), t.panelInput.description(), func() { t.closePanel() })
+				t.panelBody(c)
+			})
+		},
+	)
+}
+
+// panelBody builds what the panel shows, from the input the tool was opened
+// with.
+func (t *Tab) panelBody(c *ui.Context) {
+	document := t.panelText()
+	reload := t.dispatch
+	switch t.panel {
+	case panelJQ:
+		t.jq.View(c, reload)
+	case panelRegex:
+		t.regex.View(c, document)
+	case panelURL:
+		if save, ok := t.url.View(c, document); ok {
+			t.applyURL(save)
+		}
+	case panelQR:
+		img := t.qr.View(c, document, t.qrBusy)
+		t.runPicture(img, &t.qrBusy, func(done func(func())) {
+			t.qr.RunContext(t.lifetime, document, done)
+		}, reload)
+	case panelMermaid:
+		img := t.mermaid.View(c, document)
+		t.runPicture(img, &t.mermaidBusy, func(done func(func())) {
+			t.mermaid.RunContext(t.lifetime, document, done)
+		}, reload)
+	case panelPlantUML:
+		img := t.plantuml.View(c, document)
+		t.runPicture(img, &t.plantumlBusy, func(done func(func())) {
+			t.plantuml.RunContext(t.lifetime, document, done)
+		}, reload)
+	case panelCodec:
+		t.codec.View(c, document)
+	case panelConvert:
+		t.conv.View(c, document)
+	case panelCurl:
+		t.curl.ViewContext(t.lifetime, c, document, reload)
+	}
+}
+
+// applyURL writes an edited URL into the buffer. A tool opened on a
+// selection puts the answer back in that selection; one opened on the whole
+// editor writes the document. It is an ordinary edit: only a successful
+// file write may mark the document saved.
+func (t *Tab) applyURL(save string) {
+	if t.panelInput.source == inputSelection {
+		text := t.buf.String()
+		start := max(0, min(t.panelInput.start, len(text)))
+		end := max(start, min(t.panelInput.end, len(text)))
+		next := text[:start] + save + text[end:]
+		if next != text {
+			t.buf.Set(next)
+		}
+		t.panelInput.text = save
+		t.panelInput.start = start
+		t.panelInput.end = start + len(save)
+		return
+	}
+	if save != t.buf.String() {
+		t.buf.Set(save)
+	}
+}
+
+// toolContextMenu adds the tools that opt into the context menu as one
+// submenu: every command entry a tool has is gathered here, under its own
+// name, rather than repeated among the editor's editing commands.
+func (t *Tab) toolContextMenu(m *ui.Menu) {
+	tools := t.panelsFor(TriggerContextMenu)
+	if len(tools) == 0 {
+		return
+	}
+	input := t.menuInput
+	if _, ok := t.selectedInput(); ok {
+		// The keyboard's context menu, or a platform that keeps the
+		// selection through the secondary press: the current selection is
+		// as good as the captured one.
+		input = t.contextInput()
+	}
+	if input.source == inputSelection && input.text == "" {
+		input = panelInput{source: inputEditor}
+	}
+	m.Submenu(l10n.T("panel.tools"), func(m *ui.Menu) {
+		for _, p := range tools {
+			item := m.Item(p.Title).Checked(t.panel == panelFor(p.Name))
+			if p.Detail != "" {
+				item.Tooltip(p.Detail)
+			}
+			if item.Chosen() {
+				t.openPanel(panelFor(p.Name), input)
+				t.menuInput = panelInput{}
+			}
+		}
+	})
+}
+
+// runPicture starts the program that draws a picture when the panel asked
+// for one, and holds the flag that says one is running: the loader shows in
+// the frame that asked, and the picture in the one after the answer.
+func (t *Tab) runPicture(img *imagepanel.State, busy *bool, run func(done func(func())), reload func(func())) {
+	if img.Pending() {
+		img.ClearPending()
+		if *busy || t.closed {
+			return
+		}
+		*busy = true
+		run(func(fn func()) {
+			reload(func() {
+				fn()
+				*busy = false
+			})
+		})
+	}
+}
+
+// Panels returns the tools whose commands are in the palette for a tab of
+// this mode. A tool's command entry is one Panel: its stable name, its
+// title, its detail and the entry points it opts into.
+func (t *Tab) Panels() []Panel { return t.panelsFor(TriggerPalette) }
+
+// panelsFor returns the tools available in this mode at one entry point.
+func (t *Tab) panelsFor(trigger Trigger) []Panel {
+	if t.mode == Calc {
+		// A sheet of figures has no document for a tool to read.
+		return nil
+	}
+	out := make([]Panel, 0, len(panelSpecs))
+	for _, spec := range panelSpecs {
+		if spec.triggers&trigger == 0 {
+			continue
+		}
+		if spec.available != nil && !spec.available(t.mode) {
+			continue
+		}
+		out = append(out, Panel{
+			Name:     spec.name,
+			Title:    spec.title(),
+			Detail:   spec.detail(),
+			Triggers: spec.triggers,
+		})
+	}
+	return out
+}
+
+// Panel is a tool a tab can open, as the app lists it: one command entry,
+// with every trigger it offers.
+type Panel struct {
+	// Name is the stable command ID suffix.
+	Name string
+	// Title is the localized name shown in the palette and panel title.
+	Title string
+	// Detail says what it does.
+	Detail string
+	// Triggers are where its command appears.
+	Triggers Trigger
+}
+
+// OpenPanel opens the tool named name beside the text, which the palette
+// does when its command is chosen. A palette command reads the current
+// tab's editor: when the tool is already open on a selection, choosing it
+// here moves it to the whole editor rather than closing it. Choosing a tool
+// already reading the editor puts it away, as the palette toggles tools.
+func (t *Tab) OpenPanel(name string) {
+	spec, ok := specNamed(name)
+	if !ok || (spec.available != nil && !spec.available(t.mode)) {
+		return
+	}
+	kind := spec.kind
+	if t.panel == kind && t.panelInput.source != inputSelection {
+		t.closePanel()
+		return
+	}
+	t.openPanel(kind, panelInput{source: inputEditor})
+}
+
+// panelFor returns the panel a status bar entry opens, by its name.
+func panelFor(name string) panelKind {
+	if spec, ok := specNamed(name); ok {
+		return spec.kind
+	}
+	return panelNone
+}
+
+// panelDetail says what a panel does, for its status bar entry's tip.
+func panelDetail(k panelKind) string {
+	if spec, ok := specFor(k); ok {
+		return spec.detail()
+	}
+	return ""
+}
+
+// PanelName returns the panel shown, for tests.
+func (t *Tab) PanelName() string { return t.panel.name() }
+
+// MermaidBytes returns the picture the mermaid panel holds, for tests.
+func (t *Tab) MermaidBytes() int { return len(t.mermaid.Picture()) }
+
+// MermaidZoom returns the zoom the mermaid picture shows at, for tests.
+func (t *Tab) MermaidZoom() float32 { return t.mermaid.Zoom() }
+
+// ConvertOutput and ConvertErr report the convert panel, for tests.
+func (t *Tab) ConvertOutput() string { return t.conv.Output() }
+func (t *Tab) ConvertErr() error     { return t.conv.Err() }
+
+// CodecOutput and CodecErr report the base64 panel, for tests.
+func (t *Tab) CodecOutput() string { return t.codec.Output() }
+func (t *Tab) CodecErr() error     { return t.codec.Err() }
+
+// SetCodecDecode makes the base64 panel decode, for tests.
+func (t *Tab) SetCodecDecode(on bool) { t.codec.SetDecode(on) }
+
+// SetConvertDir makes the convert panel read the given way, for tests:
+// 0 reads TOML, 1 reads JSON.
+func (t *Tab) SetConvertDir(dir int) { t.conv.SetDir(dir) }

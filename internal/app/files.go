@@ -1,0 +1,144 @@
+package app
+
+import (
+	"errors"
+	"log"
+
+	"github.com/egoist/mygo"
+
+	"github.com/Marlowick/DevTote/internal/l10n"
+	editorTool "github.com/Marlowick/DevTote/internal/tools/editor"
+	"github.com/Marlowick/DevTote/internal/workspace"
+)
+
+// openFile asks where a file is, and opens it in a new tab of the editor,
+// in the mode its extension names.
+//
+// The system's dialog blocks until it is answered, so it runs on a
+// goroutine of its own: the view never waits on it. What touches the
+// workspace again goes through Window.Update.
+func (a *App) openFile() {
+	win := a.win
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:  win,
+			Title:   l10n.T("file.openTitle"),
+			Filters: editorTool.FiltersFor(editorTool.Plain),
+		})
+		if err != nil {
+			a.toast(l10n.Tf("file.openFailed", map[string]any{"error": err.Error()}))
+			return
+		}
+		if len(paths) == 0 {
+			return // cancelled
+		}
+		// One tab per file, so that opening several at once works as it
+		// does in an editor.
+		for _, path := range paths {
+			path := path
+			a.reload(func() { a.openPath(path) })
+		}
+	}()
+}
+
+// openPath opens path in a new tab, reporting what went wrong in the
+// notebook's stead when it cannot.
+func (a *App) openPath(path string) {
+	tab, err := a.ws.Open(string(editorTool.Plain))
+	if err != nil {
+		log.Printf("app: open a tab for %s: %v", path, err)
+		return
+	}
+	e, ok := tab.(*editorTool.Tab)
+	if !ok {
+		return
+	}
+	if err := e.Load(path); err != nil {
+		// The tab it opened for this file has nothing to show.
+		if _, cerr := a.ws.CloseTab(tab); cerr != nil {
+			log.Printf("app: close the empty tab: %v", cerr)
+		}
+		a.toast(err.Error())
+		a.draw()
+		return
+	}
+	// A file loaded is a file saved: it starts clean, as an editor's does.
+	e.Buffer().MarkSaved()
+	// It goes to the front of the files the app remembers, which the File
+	// menu lists.
+	if a.store != nil {
+		a.store.RememberFile(path)
+		a.installMenu()
+	}
+	a.defaultTool = string(e.Mode())
+	a.draw()
+}
+
+// saveTab saves the tab shown, asking where to put it when it has no file
+// yet, as Save As does.
+func (a *App) saveTab() {
+	if nb := a.notebookTab(); nb != nil && a.ws.Current() == workspace.Tab(nb) {
+		a.saveNotebook()
+		return
+	}
+	saver, ok := a.ws.Current().(workspace.Saver)
+	if !ok {
+		return
+	}
+	if err := saver.Save(); err != nil {
+		if errors.Is(err, editorTool.ErrNoPath) {
+			a.saveTabAs()
+			return
+		}
+		a.toast(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
+		return
+	}
+	a.draw()
+}
+
+// saveTabAs asks where to put the text, and writes it there.
+func (a *App) saveTabAs() {
+	e, ok := a.ws.Current().(*editorTool.Tab)
+	if !ok {
+		// A tab that is not the editor's, the notebook as it stands: its
+		// own save writes every note it holds.
+		a.saveTab()
+		return
+	}
+	win := a.win
+	name := e.FileName()
+	go func() {
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Parent:      win,
+			Title:       l10n.T("file.saveAsTitle"),
+			DefaultPath: name,
+			Filters:     editorTool.FiltersFor(e.Mode()),
+		})
+		if err != nil {
+			a.toast(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
+			return
+		}
+		if path == "" {
+			return // cancelled
+		}
+		a.reload(func() {
+			if err := e.SaveAs(path); err != nil {
+				a.toast(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
+				return
+			}
+			// Saving under a name the mode's extension names changes how
+			// the text reads: Save.as does that, and the tab is clean.
+			a.draw()
+		})
+	}()
+}
+
+// saveTabVisible reports whether the tab shown can be saved, which the
+// palette uses to enable the command.
+func (a *App) saveTabVisible() bool {
+	if nb := a.notebookTab(); nb != nil && a.ws.Current() == workspace.Tab(nb) {
+		return true
+	}
+	_, ok := a.ws.Current().(workspace.Saver)
+	return ok
+}

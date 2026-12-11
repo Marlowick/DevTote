@@ -1,0 +1,126 @@
+package app
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+
+	"github.com/egoist/mygo"
+
+	"github.com/Marlowick/DevTote/internal/core/settings"
+	"github.com/Marlowick/DevTote/internal/l10n"
+	"github.com/Marlowick/DevTote/internal/tools/notes"
+)
+
+// chooseNotesFolder asks for the folder whose Markdown files are notes.
+// The dialog blocks, so it runs on its own goroutine; the app applies the
+// answer on the UI thread.
+func (a *App) chooseNotesFolder() {
+	picker := a.openDialog
+	if picker == nil {
+		picker = mygo.Dialog.Open
+	}
+	win := a.win
+	go func() {
+		paths, err := picker(mygo.OpenDialogOptions{
+			Parent:            win,
+			Title:             l10n.T("notes.chooseFolder"),
+			DefaultPath:       a.notesDir(),
+			Directory:         true,
+			CreateDirectories: true,
+		})
+		if err != nil {
+			a.toast(l10n.Tf("notes.chooseFolderFailed", map[string]any{"error": err.Error()}))
+			return
+		}
+		if len(paths) == 0 || paths[0] == "" {
+			return // cancelled
+		}
+		path := paths[0]
+		a.reload(func() { a.setNotesDir(path, true) })
+	}()
+}
+
+// notesDirSetting returns the folder the settings name, falling back to the
+// user's documents. A relative setting is resolved from the settings file's
+// folder, so a checked-in or shared settings file can name a folder beside
+// it rather than depending on the process's working directory.
+func (a *App) notesDirSetting(data settings.Settings) string {
+	if data.NotesDir == "" {
+		return a.opts.NotesDir
+	}
+	dir := data.NotesDir
+	if !filepath.IsAbs(dir) && a.store != nil {
+		if base := filepath.Dir(a.store.Path()); base != "" && base != "." {
+			return filepath.Clean(filepath.Join(base, dir))
+		}
+	}
+	return dir
+}
+
+// setNotesDir switches the notebook's source. A folder the person chose is
+// created on demand, but no notes are moved and an existing notebook's
+// reading trail is not carried into another folder.
+func (a *App) setNotesDir(dir string, persist bool) bool {
+	if dir == "" {
+		a.toast(l10n.T("notes.noFolderSet"))
+		return false
+	}
+	info, err := os.Stat(dir)
+	if err == nil && !info.IsDir() {
+		a.toast(l10n.Tf("notes.notFolder", map[string]any{"path": dir}))
+		return false
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			a.toast(l10n.Tf("notes.chooseFolderFailed", map[string]any{"error": err.Error()}))
+			return false
+		}
+	} else if err != nil {
+		a.toast(l10n.Tf("notes.chooseFolderFailed", map[string]any{"error": err.Error()}))
+		return false
+	}
+	if a.notes != nil && filepath.Clean(a.notes.Dir) == filepath.Clean(dir) {
+		if persist && a.store != nil {
+			a.store.SetNotesDir(dir)
+		}
+		a.opts.NotesDir = dir
+		return true
+	}
+	if a.notebook != nil && a.notebook.Len() > 0 {
+		for _, e := range a.notebook.Editors() {
+			if e.Dirty() || e.IsNew() {
+				a.toast(l10n.T("notes.switchWhileEditing"))
+				return false
+			}
+		}
+	}
+	if persist && a.store != nil {
+		a.store.SetNotesDir(dir)
+	}
+	a.opts.NotesDir = dir
+	if nb := a.notebook; nb != nil {
+		nb.SetNotesDir(dir)
+	}
+	a.readNotesFolder(dir)
+	a.draw()
+	return true
+}
+
+// readNotesFolder indexes a chosen folder without seeding it: a new notes
+// folder should be empty, not unexpectedly filled with tutorials. The
+// default Documents/Notes folder keeps its first-run samples.
+func (a *App) readNotesFolder(dir string) {
+	a.notes = a.readNotes(dir)
+	if a.noteSearch.Open {
+		a.refreshNoteItems(a.noteSearch.Query)
+	}
+}
+
+// notesDefaultDir returns the platform's default notes directory.
+func (a *App) notesDefaultDir() string {
+	if docs, err := mygo.App.Path(mygo.PathDocuments); err == nil {
+		return notes.DefaultDir(docs)
+	}
+	return ""
+}
