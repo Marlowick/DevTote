@@ -39,10 +39,10 @@ const (
 // Label returns the category's name in the current language.
 func (c Category) Label() string { return l10n.T("category." + string(c)) }
 
-// Rank orders the palette's categories from the tools a person reaches for
-// first to the application commands. A category a plugin adds without a
-// rank sorts after the core ones and keeps its mount order within that
-// group.
+// Rank orders the palette's categories: the tools a person reaches for come
+// first, then the file and tab commands every app has, then the application
+// commands. A category a plugin adds without a rank sorts after the core ones
+// and keeps its mount order within that group.
 func (c Category) Rank() int {
 	switch c {
 	case CategoryTools:
@@ -53,10 +53,14 @@ func (c Category) Rank() int {
 		return 2
 	case CategoryNotes:
 		return 3
-	case CategoryApplication:
+	case CategoryFile:
 		return 4
-	default:
+	case CategoryTabs:
 		return 5
+	case CategoryApplication:
+		return 6
+	default:
+		return 7
 	}
 }
 

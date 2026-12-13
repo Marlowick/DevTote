@@ -365,3 +365,19 @@ func DefaultDir(documents string) string {
 	}
 	return filepath.Join(documents, "Notes")
 }
+
+// With returns the index of the folder with the given notes added: the
+// guides the program carries, which are notes a search finds beside the
+// files of the folder.
+func (ix *Index) With(extra []Note) *Index {
+	if len(extra) == 0 {
+		return ix
+	}
+	out := &Index{Dir: ix.Dir}
+	out.notes = append(append([]Note(nil), ix.notes...), extra...)
+	sort.SliceStable(out.notes, func(i, j int) bool {
+		return out.notes[i].Modified.After(out.notes[j].Modified)
+	})
+	out.referrers = buildReferrers(out.notes, out.Dir)
+	return out
+}

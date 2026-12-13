@@ -6,6 +6,8 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"github.com/Marlowick/DevTote/internal/l10n"
+
 	"github.com/Marlowick/DevTote/internal/ui/theme"
 	"github.com/egoist/mygo/ui"
 	uieditor "github.com/egoist/mygo/ui/editor"
@@ -87,12 +89,22 @@ func (t *Tab) TogglePreview() {
 // Preview reports whether the Markdown is shown rendered.
 func (t *Tab) Preview() bool { return t.preview }
 
-// viewMarkdown builds the text rendered, in place of the source.
+// viewMarkdown builds the text rendered, in place of the source, with a
+// heading that says so and the ways back: the source alone, or the source
+// beside it.
 func (t *Tab) viewMarkdown(c *ui.Context) {
-	t.md.Theme = theme.Markdown(c.Theme())
-	ui.Scroll(c.Key("preview")).Grow(1).FillWidth().Children(func() {
-		theme.MarkdownColumn(c, "md", func() {
-			markdown.View(c.Key("text"), t.buf.String(), &t.md)
+	ui.Column(c.Key("rendered")).Fill().Children(func() {
+		// The rendered view closes to its source with the × of its heading:
+		// there is no second view to switch to, so that is the only action.
+		t.paneHeading(c, c.Theme(), "rendered", l10n.T("editor.panePreview"),
+			"", func() {
+				t.preview = false
+			})
+		t.md.Theme = theme.Markdown(c.Theme())
+		ui.Scroll(c.Key("preview")).Grow(1).FillWidth().Children(func() {
+			theme.MarkdownColumn(c, "md", func() {
+				markdown.View(c.Key("text"), t.buf.String(), &t.md)
+			})
 		})
 	})
 }
@@ -123,12 +135,16 @@ func (t *Tab) RunAction(name string) {
 	switch name {
 	case "format":
 		t.formatErr = t.Format()
+		t.reportFormatError()
 	case "minify":
 		t.formatErr = t.Minify()
+		t.reportFormatError()
 	case "escape":
 		t.Escape()
+		t.formatErr = nil
 	case "unescape":
 		t.Unescape()
+		t.formatErr = nil
 	case "preview":
 		if t.split {
 			t.ToggleSplit()
@@ -137,4 +153,16 @@ func (t *Tab) RunAction(name string) {
 	case "split":
 		t.ToggleSplit()
 	}
+}
+
+// reportFormatError says what a rewrite failed with. The status line carries
+// it too, but the text is the whole window and the line is a corner of it:
+// a press that does nothing has to answer where the person is looking.
+func (t *Tab) reportFormatError() {
+	if t.formatErr == nil {
+		return
+	}
+	t.toast(l10n.Tf("editor.invalidJSON", map[string]any{
+		"error": firstLine(t.formatErr.Error()),
+	}))
 }

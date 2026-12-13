@@ -43,6 +43,11 @@ func (a *App) languageItem(id, copyKey string) *mygo.MenuItem {
 }
 
 func (a *App) languageChecked(id string) bool {
+	// A window-less app — a test, or a command that only builds menus —
+	// has no locale of its own to ask about, and asking blocks.
+	if a.win == nil {
+		return id == cmdLangSystem
+	}
 	choice := mygo.App.ChosenLocale()
 	chosen := choice != ""
 	if id == cmdLangSystem {

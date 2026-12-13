@@ -8,6 +8,7 @@ package settings
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -78,6 +79,7 @@ type Store struct {
 	path string
 	// data is what the file holds, as the app has it now.
 	data Settings
+	err  error
 }
 
 // Open reads the settings at path, or starts fresh when there are none: a
@@ -85,19 +87,37 @@ type Store struct {
 func Open(path string) *Store {
 	s := &Store{path: path}
 	data, err := os.ReadFile(path) //nolint:gosec // The user owns and chooses this settings file.
-	if err == nil {
-		// A file that does not parse is left as it is rather than
-		// overwritten: what went wrong is the person's to look at, and the
-		// app starts from nothing.
-		_ = json.Unmarshal(data, &s.data)
+	if os.IsNotExist(err) {
+		return s
 	}
+	if err != nil {
+		s.err = fmt.Errorf("read settings %q: %w", path, err)
+		return s
+	}
+	var fresh Settings
+	if err := json.Unmarshal(data, &fresh); err != nil {
+		s.err = fmt.Errorf("decode settings %q: %w", path, err)
+		return s
+	}
+	s.data = fresh
 	return s
+}
+
+// Err returns the last settings read error until a successful reload clears it.
+func (s *Store) Err() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err
 }
 
 // Data returns a copy of what is remembered.
 func (s *Store) Data() Settings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.dataCopy()
+}
+
+func (s *Store) dataCopy() Settings {
 	return Settings{
 		JQFilters:    append([]string(nil), s.data.JQFilters...),
 		RegexFilters: append([]RegexFilter(nil), s.data.RegexFilters...),
@@ -174,6 +194,22 @@ func (s *Store) SetFont(font string) {
 	s.save(data)
 }
 
+// ForgetFile takes a path out of the recent list, as a menu does when the
+// file is gone or the person says so.
+func (s *Store) ForgetFile(path string) {
+	s.mu.Lock()
+	files := make([]string, 0, len(s.data.Files))
+	for _, kept := range s.data.Files {
+		if kept != path {
+			files = append(files, kept)
+		}
+	}
+	s.data.Files = files
+	data := s.data
+	s.mu.Unlock()
+	s.save(data)
+}
+
 // RememberFile puts a path at the front of the files opened, once.
 func (s *Store) RememberFile(path string) {
 	s.mu.Lock()
@@ -193,29 +229,28 @@ func (s *Store) SetRecipes(recipes []Recipe) {
 	s.save(data)
 }
 
-// Reload reads the file again, as the app does when a person edited it
-// while the window was open.
-func (s *Store) Reload() Settings {
+// Reload reads the file again. A failed read or decode keeps the current
+// settings in memory and leaves the file available for the user to repair.
+func (s *Store) Reload() (Settings, error) {
 	data, err := os.ReadFile(s.path) //nolint:gosec // The user owns and chooses this settings file.
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err == nil {
+	if err != nil {
+		err = fmt.Errorf("read settings %q: %w", s.path, err)
+	} else {
 		var fresh Settings
-		if json.Unmarshal(data, &fresh) == nil {
+		if decodeErr := json.Unmarshal(data, &fresh); decodeErr != nil {
+			err = fmt.Errorf("decode settings %q: %w", s.path, decodeErr)
+		} else {
+			s.mu.Lock()
+			defer s.mu.Unlock()
 			s.data = fresh
+			s.err = nil
+			return s.dataCopy(), nil
 		}
 	}
-	return Settings{
-		JQFilters:    append([]string(nil), s.data.JQFilters...),
-		RegexFilters: append([]RegexFilter(nil), s.data.RegexFilters...),
-		Files:        append([]string(nil), s.data.Files...),
-		JQRecipes:    append([]Recipe(nil), s.data.JQRecipes...),
-		RegexRecipes: append([]RegexRecipe(nil), s.data.RegexRecipes...),
-		Commands:     copyMap(s.data.Commands),
-		Theme:        s.data.Theme,
-		Font:         s.data.Font,
-		NotesDir:     s.data.NotesDir,
-	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.err = err
+	return s.dataCopy(), err
 }
 
 // SetNotesDir remembers the notes folder. Empty restores Documents/Notes;

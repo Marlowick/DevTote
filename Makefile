@@ -1,4 +1,4 @@
-.PHONY: run build test test-integration vet lint vuln fmt clean
+.PHONY: run build dmg test test-integration vet lint vuln fmt clean
 
 BIN := devtote
 export GOWORK := off
@@ -8,6 +8,11 @@ run:
 
 build:
 	go build -trimpath -o $(BIN) ./cmd/devtote
+
+# The macOS bundle, its disk image, and the icon, from mygo.json. Signing and
+# hdiutil need macOS; an unsigned build is ad-hoc signed for local use.
+dmg:
+	go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build
 
 test:
 	go test -race ./...
@@ -31,3 +36,4 @@ fmt:
 
 clean:
 	rm -f $(BIN)
+	rm -rf dist

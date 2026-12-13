@@ -36,7 +36,26 @@ var (
 	Minify      = icon("minify")
 	Preview     = icon("preview")
 	Split       = icon("split")
-	Edit        = icon("edit")
-	Trash       = icon("trash")
-	Link        = icon("link")
+	// Dirty is the dot a tab wears while its document has unsaved changes.
+	Dirty = icon("dirty")
+
+	// The editor's own actions: format, minify, preview.
+	Brace    = icon("brace")
+	Compress = icon("compress")
+	Eye      = icon("eye")
+
+	// The marks a tab wears, by what it holds.
+	FileCode     = icon("file-code")
+	FileData     = icon("file-data")
+	FileMarkdown = icon("file-markdown")
+	FileText     = icon("file-text")
+	FileCalc     = icon("file-calc")
+	FileDiff     = icon("file-diff")
+	Notebook     = icon("notebook")
+	Tool         = icon("tool")
+	Time         = icon("time")
+	Settings     = icon("settings")
+	Edit         = icon("edit")
+	Trash        = icon("trash")
+	Link         = icon("link")
 )

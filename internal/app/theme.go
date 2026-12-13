@@ -32,7 +32,10 @@ func (a *App) applyTheme(choice string) bool {
 	switch choice {
 	case themeSystem:
 		a.opts.FollowSystemTheme = true
-		a.setDark(mygo.Theme.IsDark())
+		if a.win != nil {
+			// Reading the desktop's appearance needs the app's main loop.
+			a.setDark(mygo.Theme.IsDark())
+		}
 	case themeLight:
 		a.opts.FollowSystemTheme = false
 		a.setDark(false)
@@ -46,7 +49,9 @@ func (a *App) applyTheme(choice string) bool {
 }
 
 // themeMenu returns the appearance choices as radio items, so that the
-// look in use is marked as the language choices are.
+// look in use is marked as the language choices are. A test builds it in a
+// window-less app, where asking the system would block.
+
 func (a *App) themeMenu() *mygo.MenuItem {
 	return &mygo.MenuItem{
 		Label: l10n.T("menu.theme"),

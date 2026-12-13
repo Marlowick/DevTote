@@ -26,7 +26,7 @@ func (a *App) openFile() {
 			Filters: editorTool.FiltersFor(editorTool.Plain),
 		})
 		if err != nil {
-			a.toast(l10n.Tf("file.openFailed", map[string]any{"error": err.Error()}))
+			a.toastError(l10n.Tf("file.openFailed", map[string]any{"error": err.Error()}))
 			return
 		}
 		if len(paths) == 0 {
@@ -58,12 +58,14 @@ func (a *App) openPath(path string) {
 		if _, cerr := a.ws.CloseTab(tab); cerr != nil {
 			log.Printf("app: close the empty tab: %v", cerr)
 		}
-		a.toast(err.Error())
+		a.toastFileProblem(path, err)
 		a.draw()
 		return
 	}
-	// A file loaded is a file saved: it starts clean, as an editor's does.
+	// A file loaded is a file saved: it starts clean, as an editor's does,
+	// and any draft it had is what was just saved.
 	e.Buffer().MarkSaved()
+	a.dropDraft(path)
 	// It goes to the front of the files the app remembers, which the File
 	// menu lists.
 	if a.store != nil {
@@ -90,7 +92,7 @@ func (a *App) saveTab() {
 			a.saveTabAs()
 			return
 		}
-		a.toast(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
+		a.toastError(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
 		return
 	}
 	a.draw()
@@ -115,7 +117,7 @@ func (a *App) saveTabAs() {
 			Filters:     editorTool.FiltersFor(e.Mode()),
 		})
 		if err != nil {
-			a.toast(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
+			a.toastError(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
 			return
 		}
 		if path == "" {
@@ -123,7 +125,7 @@ func (a *App) saveTabAs() {
 		}
 		a.reload(func() {
 			if err := e.SaveAs(path); err != nil {
-				a.toast(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
+				a.toastError(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
 				return
 			}
 			// Saving under a name the mode's extension names changes how

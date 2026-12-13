@@ -49,10 +49,13 @@ const allTriggers = TriggerPalette | TriggerContextMenu
 // the context menu and the restored panel all read this table instead of
 // keeping their own lists.
 type panelSpec struct {
-	kind      panelKind
-	name      string
-	triggers  Trigger
-	available func(Mode) bool
+	kind     panelKind
+	name     string
+	triggers Trigger
+	// needs is what the mode's text must be for the tool to read it. A
+	// mode that adds a capability takes the tools that need it, without
+	// either side knowing the other's name.
+	needs Needs
 }
 
 // panelSpecs is the half-screen tools in the order their commands are
@@ -60,15 +63,15 @@ type panelSpec struct {
 // reads JSON, the diagram tools read Markdown and plain text, and curl reads
 // plain text. A tool that can read any text reads a selection too.
 var panelSpecs = []panelSpec{
-	{kind: panelURL, name: "url", triggers: allTriggers, available: func(m Mode) bool { return m != Calc }},
-	{kind: panelCodec, name: "base64", triggers: allTriggers, available: func(m Mode) bool { return m != Calc }},
-	{kind: panelConvert, name: "convert", triggers: allTriggers, available: func(m Mode) bool { return m != Calc }},
-	{kind: panelRegex, name: "regex", triggers: allTriggers, available: func(m Mode) bool { return m != Calc }},
-	{kind: panelJQ, name: "jq", triggers: allTriggers, available: func(m Mode) bool { return m == JSON }},
-	{kind: panelMermaid, name: "mermaid", triggers: allTriggers, available: func(m Mode) bool { return m == Markdown || m == Plain }},
-	{kind: panelPlantUML, name: "plantuml", triggers: allTriggers, available: func(m Mode) bool { return m == Markdown || m == Plain }},
-	{kind: panelQR, name: "qr", triggers: allTriggers, available: func(m Mode) bool { return m != Calc }},
-	{kind: panelCurl, name: "curl", triggers: allTriggers, available: func(m Mode) bool { return m == Plain }},
+	{kind: panelURL, name: "url", triggers: allTriggers, needs: CapabilityText},
+	{kind: panelCodec, name: "base64", triggers: allTriggers, needs: CapabilityText},
+	{kind: panelConvert, name: "convert", triggers: allTriggers, needs: CapabilityText},
+	{kind: panelRegex, name: "regex", triggers: allTriggers, needs: CapabilityText},
+	{kind: panelJQ, name: "jq", triggers: allTriggers, needs: CapabilityJSON},
+	{kind: panelMermaid, name: "mermaid", triggers: allTriggers, needs: CapabilityDiagrams},
+	{kind: panelPlantUML, name: "plantuml", triggers: allTriggers, needs: CapabilityDiagrams},
+	{kind: panelQR, name: "qr", triggers: allTriggers, needs: CapabilityText},
+	{kind: panelCurl, name: "curl", triggers: allTriggers, needs: CapabilityText},
 }
 
 // specFor returns the spec of a panel kind.
@@ -170,6 +173,10 @@ type panelInput struct {
 	// The source lines make the snapshot visible after the editor's
 	// selection has moved somewhere else.
 	startLine, endLine int
+	// version is the buffer's version when the selection was captured. It
+	// is what a write-back checks: an unchanged document means the offsets
+	// still name the range, and a changed one means they may not.
+	version uint64
 }
 
 // label names the input for the panel's heading.
@@ -294,6 +301,8 @@ func (t *Tab) panelBody(c *ui.Context) {
 			t.plantuml.RunContext(t.lifetime, document, done)
 		}, reload)
 	case panelCodec:
+		t.codec.SetResultActions(t.ResultActions)
+		t.codec.SetReplace(func(result string) { t.applyURL(result) })
 		t.codec.View(c, document)
 	case panelConvert:
 		t.conv.View(c, document)
@@ -302,27 +311,97 @@ func (t *Tab) panelBody(c *ui.Context) {
 	}
 }
 
-// applyURL writes an edited URL into the buffer. A tool opened on a
-// selection puts the answer back in that selection; one opened on the whole
-// editor writes the document. It is an ordinary edit: only a successful
-// file write may mark the document saved.
+// applyURL writes an edited URL into the buffer, as a tool's write-back.
+//
+// A tool opened on a whole document writes the document. A tool opened on a
+// selection writes that range, and only where the range still is what it
+// was: the panel is open while the person may keep editing, and a stale
+// offset would replace text the answer never came from. The guard, in
+// order:
+//
+//   - the buffer still holds the captured version: replace in place;
+//   - the captured text still occurs exactly once: replace there, and tell
+//     the user where;
+//   - otherwise refuse, and say the answer is in the panel to copy.
 func (t *Tab) applyURL(save string) {
-	if t.panelInput.source == inputSelection {
-		text := t.buf.String()
-		start := max(0, min(t.panelInput.start, len(text)))
-		end := max(start, min(t.panelInput.end, len(text)))
-		next := text[:start] + save + text[end:]
-		if next != text {
-			t.buf.Set(next)
+	if t.panelInput.source != inputSelection {
+		if save != t.buf.String() {
+			t.buf.Set(save)
 		}
-		t.panelInput.text = save
-		t.panelInput.start = start
-		t.panelInput.end = start + len(save)
 		return
 	}
-	if save != t.buf.String() {
-		t.buf.Set(save)
+	in := &t.panelInput
+	text := t.buf.String()
+	if in.version == 0 || in.version != t.buf.Version() {
+		// The document moved on since the range was captured: which
+		// occurrence it means is no longer certain, unless exactly one of
+		// them is left.
+		in.version = 0
+		start, end := in.rangeIn(text)
+		if start < 0 {
+			t.writeBackRefused = true
+			t.toast(l10n.T("panel.writeBackRefused"))
+			return
+		}
+		next := text[:start] + save + text[end:]
+		if next == text {
+			return
+		}
+		t.writeBackMoved = true
+		t.toast(l10n.Tf("panel.writeBackMoved", map[string]any{
+			"line": strings.Count(text[:start], "\n") + 1,
+		}))
+		t.buf.Set(next)
+		in.start = start
+		in.end = start + len(save)
+		in.text = save
+		in.version = t.buf.Version()
+		return
 	}
+	start, end := in.rangeIn(text)
+	if start < 0 {
+		t.writeBackRefused = true
+		t.toast(l10n.T("panel.writeBackRefused"))
+		return
+	}
+	next := text[:start] + save + text[end:]
+	if next == text {
+		return
+	}
+	if start != in.start {
+		t.writeBackMoved = true
+		t.toast(l10n.Tf("panel.writeBackMoved", map[string]any{
+			"line": strings.Count(text[:start], "\n") + 1,
+		}))
+	}
+	t.buf.Set(next)
+	// The panel keeps reading the range it wrote, so a second edit lands
+	// on the same answer rather than on the original selection.
+	in.start = start
+	in.end = start + len(save)
+	in.text = save
+	in.version = t.buf.Version()
+	in.startLine = strings.Count(next[:start], "\n") + 1
+	in.endLine = strings.Count(next[:start+len(save)], "\n") + 1
+}
+
+// rangeIn returns where the panel's captured range now is, or -1 when it
+// cannot be told. It accounts for the text a previous write-back replaced
+// before the range, which moved the rest of the document.
+func (input panelInput) rangeIn(text string) (int, int) {
+	// The document moved on, so the range no longer holds what was captured
+	// there: which occurrence was meant is uncertain. Only a single
+	// remaining occurrence settles it; anything else is refused rather than
+	// guessed, which is what keeps a stale offset from replacing the wrong
+	// text.
+	if input.text == "" {
+		return -1, -1
+	}
+	first := strings.Index(text, input.text)
+	if first < 0 || strings.Contains(text[first+1:], input.text) {
+		return -1, -1
+	}
+	return first, first + len(input.text)
 }
 
 // toolContextMenu adds the tools that opt into the context menu as one
@@ -383,16 +462,12 @@ func (t *Tab) Panels() []Panel { return t.panelsFor(TriggerPalette) }
 
 // panelsFor returns the tools available in this mode at one entry point.
 func (t *Tab) panelsFor(trigger Trigger) []Panel {
-	if t.mode == Calc {
-		// A sheet of figures has no document for a tool to read.
-		return nil
-	}
 	out := make([]Panel, 0, len(panelSpecs))
 	for _, spec := range panelSpecs {
 		if spec.triggers&trigger == 0 {
 			continue
 		}
-		if spec.available != nil && !spec.available(t.mode) {
+		if !t.readableBy(spec.needs) {
 			continue
 		}
 		out = append(out, Panel{
@@ -403,6 +478,15 @@ func (t *Tab) panelsFor(trigger Trigger) []Panel {
 		})
 	}
 	return out
+}
+
+// readableBy reports whether the mode's text is what a tool needs. A sheet of
+// calculation is text, but not a document a tool reads.
+func (t *Tab) readableBy(needs Needs) bool {
+	if t.mode.Has(CapabilityCalculation) {
+		return false
+	}
+	return t.mode.Has(needs)
 }
 
 // Panel is a tool a tab can open, as the app lists it: one command entry,
@@ -425,7 +509,7 @@ type Panel struct {
 // already reading the editor puts it away, as the palette toggles tools.
 func (t *Tab) OpenPanel(name string) {
 	spec, ok := specNamed(name)
-	if !ok || (spec.available != nil && !spec.available(t.mode)) {
+	if !ok || !t.readableBy(spec.needs) {
 		return
 	}
 	kind := spec.kind

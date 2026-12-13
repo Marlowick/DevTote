@@ -17,11 +17,16 @@ and a shared GitHub-style light/dark theme—no webview and no frontend build.
 - **Notes:** Markdown notes with tags, backlinks, pasted-image attachments,
   notebook navigation, tag/title/text search with regular expressions, and
   confirmed deletion. Mermaid and PlantUML fences render as they scroll into
-  view. A set of English tutorial notes is seeded on first run.
-- **Command palette:** stable shortcuts, useful categories, and English/Chinese
+  view. English or Simplified Chinese tutorial notes are seeded on first run,
+  following the interface language.
+- **Tool discovery:** a native **Tools** menu shows the current editor's panels;
+  the command palette adds stable shortcuts, useful categories, and English/Chinese
   aliases searchable in either interface language.
 - **Data safety:** atomic saves, preserved file permissions, and one shared
   Save/Cancel/Don't Save flow for tab close, Close All, window close, and Quit.
+- **Work continuity:** the files open at quit reopen on the next run, unsaved
+  text is kept as a draft, and a file changed by another program asks whether
+  to reload, keep, or compare.
 
 ## Plugins
 
@@ -68,9 +73,25 @@ Build a binary:
 
 ```sh
 make build                 # writes ./devtote
+make dmg                   # writes dist/darwin-arm64/devtote-<version>-<arch>.dmg
 # or
 GOWORK=off go build -trimpath -o devtote ./cmd/devtote
 ```
+
+Build the macOS app bundle and disk image (macOS only; needs Xcode's
+command line tools for `hdiutil` and `codesign`):
+
+```sh
+GOWORK=off go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build
+# dist/darwin-arm64/DevTote.app
+# dist/darwin-arm64/devtote-0.1.0-arm64.dmg
+```
+
+`mygo.json` names the bundle identifier, version, icon, output directory, and
+the document types the app opens (`.txt`, `.json`, `.md`, `.toml`, `.yaml`,
+`.csv`, `.diff`, …), which is what lets the Finder offer DevTote for them. A build without `macos.signingIdentity` is ad-hoc signed, which
+runs on the machine that built it; shipping outside the Mac App Store needs a
+Developer ID identity and notarization.
 
 ### Command line
 
@@ -79,6 +100,8 @@ devtote                               # open the window
 devtote a.txt b.txt                   # open files in tabs
 devtote diff a.txt b.txt              # compare two files
 diff -u a.txt b.txt | devtote diff    # preview a unified diff from stdin
+devtote --help                        # print usage and exit
+devtote --version                     # print the version and exit
 ```
 
 During development, replace `devtote` with `go run ./cmd/devtote`.
@@ -88,12 +111,28 @@ During development, replace `devtote` with `go run ./cmd/devtote`.
 Core editing, conversion, diff, notes, and Calc work without external tools.
 Install only the helpers you use:
 
-| Feature | Default executable | Typical installation |
+| Feature | Default executable | Package |
 | --- | --- | --- |
-| jq | `jq` | `brew install jq` / your platform package |
-| Mermaid | `mmdc` | `npm install -g @mermaid-js/mermaid-cli` |
-| PlantUML | `plantuml` | PlantUML launcher plus a compatible Java runtime |
-| QR | `qrencode` | `brew install qrencode` / your platform package |
+| jq | `jq` | `jq` |
+| Mermaid | `mmdc` | `@mermaid-js/mermaid-cli` through npm |
+| PlantUML | `plantuml` | `plantuml`, plus a compatible Java runtime |
+| QR | `qrencode` | `qrencode` |
+
+Package-manager examples:
+
+```sh
+# macOS (Homebrew)
+brew install jq qrencode plantuml
+
+# Debian/Ubuntu
+sudo apt-get install jq qrencode plantuml
+
+# Windows (Scoop)
+scoop install jq qrencode plantuml
+
+# Mermaid on every platform
+npm install -g @mermaid-js/mermaid-cli
+```
 
 The curl panel uses Go's HTTP implementation; it does not require a `curl`
 executable. Helpers must be on `PATH`, or their absolute paths can be set in
@@ -119,9 +158,10 @@ executable. Helpers must be on `PATH`, or their absolute paths can be set in
 }
 ```
 
-DevTote stores `settings.json` in its platform user-data directory. **Settings →
-Open settings.json** reveals it and **Settings → Reload settings** applies
-changes. Set `notesDir` to choose where notes are read and created; existing
+DevTote stores `settings.json` in its platform user-data directory. **Help →
+Open settings.json** reveals it and **Help → Reload settings** applies
+changes. If the file cannot be read, a persistent notification names the error
+and these recovery steps. Set `notesDir` to choose where notes are read and created; existing
 files are not moved automatically. **Help → DevTote user guide** opens the
 embedded tutorial offline. Recent files, jq history, and regex history each
 retain at most ten
@@ -142,8 +182,9 @@ A note's footer lists the notes that link to it.
 While a note's source is open, **Cmd/Ctrl+V** with an image on the clipboard
 writes it to `attachments/YYYY-MM-DD/` and inserts a relative image link.
 Deleting a note asks first and names the notes that link to it. The first run
-in a notes folder seeds the embedded English tutorial notes for Markdown,
-Mermaid, PlantUML, and the notebook; an untouched built-in note from an
+in a notes folder seeds embedded English or Simplified Chinese tutorial notes for
+Markdown, Mermaid, PlantUML, and the notebook, following the interface language;
+an untouched built-in note from an
 earlier version is removed, while edited notes and user files are kept.
 
 ## Language, theme, and commands
@@ -167,7 +208,12 @@ same family, while code blocks and the editor stay monospaced. A missing
 family falls back to the platform's font, and CJK glyphs use the platform's
 CJK fallback.
 
-The File menu creates text, JSON, Markdown, and Calc tabs directly. **Cmd/Ctrl+N**
+The menu bar follows the platform's conventions: the application menu (About,
+Settings), **File**, **Edit**, **View**, **Tools**, **Notes**, **Window**, and **Help**.
+The application menu’s **Open settings** (**Cmd/Ctrl+,**) opens a settings tab that shows
+the appearance, the interface font, the notes folder, the optional programs and
+the settings file in one place; each change is written to `settings.json` as it
+is made. The File menu creates text, JSON, Markdown, and Calc tabs directly. **Cmd/Ctrl+N**
 always creates a plain text file; **Ctrl+Option+Cmd+N** opens the top command
 menu to choose Plain, JSON, Markdown, or Calc. File and tab commands live in
 their menus and shortcuts rather than the palette.
@@ -179,6 +225,11 @@ preview**, and **Tools: jq** are examples. While an editor is shown, the
 palette also offers **Editor: Change language mode…**, which opens a picker for
 Plain text, JSON, Markdown, or Calc. Type either an English or Chinese alias
 regardless of the selected interface language.
+
+Common tasks have direct menu entries as well: **Tools → Base64** opens the
+encoder beside the current editor, **View → Open comparison page** starts a comparison,
+and **Notes → New note** creates a note. Available editor panels appear under
+**Tools**, so they can be browsed without knowing their palette aliases.
 
 Common shortcuts:
 
@@ -231,7 +282,9 @@ DEVTOTE_INTEGRATION=1 GOWORK=off go test -v \
 
 ```
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for module boundaries,
-localization identity, lifecycle, and the mygo dependency.
+localization identity, lifecycle, and the mygo dependency. **Help** holds the
+user guide, a keyboard list built from the commands, and the optional programs
+the tools use.
 
 ## License
 

@@ -7,6 +7,7 @@ package app
 import (
 	"log"
 	"path/filepath"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -17,6 +18,7 @@ import (
 	"github.com/Marlowick/DevTote/internal/core/diagram"
 	"github.com/Marlowick/DevTote/internal/core/regexmatch"
 	"github.com/Marlowick/DevTote/internal/core/settings"
+	"github.com/Marlowick/DevTote/internal/core/shell"
 	"github.com/Marlowick/DevTote/internal/l10n"
 	"github.com/Marlowick/DevTote/internal/plugin"
 	"github.com/Marlowick/DevTote/internal/plugins"
@@ -57,6 +59,12 @@ type Options struct {
 	// as it changes, rather than keeping Dark. The View menu's System
 	// theme choice sets it while the app runs.
 	FollowSystemTheme bool
+	// AppName is the name the menus, the About window and the window title
+	// show. Empty uses DevTote.
+	AppName string
+	// NoticesPath is the third-party notices file the About window opens,
+	// when the build has one beside it.
+	NoticesPath string
 	// Plugins replaces the core plugin set. Nil mounts plugins.Core(): the
 	// editor's language modes, the comparison tools, time, and notes. A
 	// non-nil empty list mounts nothing and is a configuration error.
@@ -83,6 +91,7 @@ type App struct {
 	modes []plugin.Mode
 
 	palette  commandMenu
+	toasts   []ui.Toast
 	commands []command.Item
 	// commandCategories remembers each palette item's tool category, which
 	// command.Item no longer carries: it orders the palette and labels the
@@ -114,6 +123,8 @@ type App struct {
 	// defaultTool is what the + button and Cmd+T open: the tool opened
 	// last, so that a run of tabs is of one kind.
 	defaultTool string
+	// appName is the product name the menus and the About window show.
+	appName string
 
 	// notes is the index of the notes, searched by the palette; nil until
 	// the window is ready and the directory is known.
@@ -122,6 +133,13 @@ type App struct {
 	// opened.
 	notebook *notes.Notebook
 
+	// zoomLevel is how large the window's content is drawn, 1 for its own
+	// size. It is the frame's zoom (c.SetZoom), kept here so that the status
+	// line can offer − and + against it.
+	zoomLevel float32
+	// askingNotesFolder says a directory chooser for the notes folder is
+	// open, so that a second request does not open another.
+	askingNotesFolder bool
 	// noteSearch is the palette that searches the notes, opened over the
 	// command palette.
 	noteSearch noteSearchState
@@ -153,8 +171,25 @@ type App struct {
 	fontItems []command.Item
 	fontNames map[string]string
 
-	// helpOpen shows the embedded user guide from the Help menu.
+	// helpOpen shows the Help window, on the page helpPage names: the
+	// embedded guide, or the keyboard list built from the commands.
 	helpOpen bool
+	helpPage helpPage
+	// aboutOpen shows the About window.
+	aboutOpen bool
+	// openFiles is the listener that opens the documents the desktop hands
+	// the app, and droppedFiles the one that opens the files dropped on the
+	// window; Close forgets both.
+	openFiles    func()
+	droppedFiles func()
+	// helperProbes is what the optional programs answered when last asked,
+	// and helpersProbed says whether they were asked at all.
+	helperProbes  []shell.Probe
+	helpersProbed bool
+	// watchedAt is when the open files were last compared with the disk,
+	// and askingAbout names the files a question is open for.
+	watchedAt   time.Time
+	askingAbout map[string]bool
 	// newFilePick is the top command menu that chooses the mode of a new
 	// file; newFileItems is what it lists.
 	newFilePick  commandMenu
@@ -204,6 +239,10 @@ func New(opts Options) *App {
 		opts:      opts,
 		bar:       workspace.NewBarState(),
 		notePaths: make(map[string]notes.Note),
+		appName:   opts.AppName,
+	}
+	if a.appName == "" {
+		a.appName = "DevTote"
 	}
 	// The factories name their tabs after the ones already open, so the
 	// workspace exists before them: its registry is filled in after, and
@@ -214,6 +253,9 @@ func New(opts Options) *App {
 	a.tools = host.Tools()
 	a.modes = host.Modes()
 	a.tools.Bind(reg, host.Factories())
+	// The settings page is the shell's own: it shows what the shell
+	// remembers, so it is registered here rather than by a tool plugin.
+	reg.Register(settingsTool, a.settingsPageFactory)
 
 	a.defaultTool = resolveDefaultTool(a.tools, a.opts.DefaultTool)
 	a.commands = a.buildCommands()
@@ -275,9 +317,18 @@ func (a *App) Run() error {
 		a.followAppearance()
 		// The first tab opens once there is a window to draw it.
 		a.installAppIcon()
+		a.watchOpenFiles()
+		a.watchDroppedFiles()
 		a.open(a.defaultTool)
+		a.restoreWorkspace()
+		// What was left unsaved is laid over the files the workspace
+		// restored, marked dirty, so that saving writes what the person
+		// typed rather than what was last on disk.
+		a.restoreDrafts()
 		a.openStartup()
-		a.loadNotes()
+		// The notes folder is read when the notebook is first opened or
+		// searched, not as the window starts: a session of JSON editing
+		// should not touch the person's documents at all.
 	})
 	return mygo.App.Run()
 }
@@ -320,6 +371,9 @@ func (a *App) loadSettings() {
 	a.store = settings.Open(path)
 	a.applySettings()
 	a.installMenu()
+	if err := a.store.Err(); err != nil {
+		a.showSettingsError(err)
+	}
 }
 
 // recipesOf converts the settings' recipes to the panel's, which is the
@@ -343,11 +397,19 @@ func (a *App) reloadSettings() {
 	if a.store == nil {
 		return
 	}
-	a.store.Reload()
+	if _, err := a.store.Reload(); err != nil {
+		a.showSettingsError(err)
+		a.draw()
+		return
+	}
 	a.applySettings()
 	a.installMenu()
 	a.toast(l10n.T("app.settingsReloaded"))
 	a.draw()
+}
+
+func (a *App) showSettingsError(err error) {
+	a.toastError(l10n.Tf("app.settingsReadFailed", map[string]any{"error": err.Error()}))
 }
 
 // applySettings gives every open editor the histories and presets the
@@ -362,12 +424,14 @@ func (a *App) applySettings() {
 	if data.Theme != "" {
 		a.applyTheme(data.Theme)
 	}
+	// The notes folder named by the settings is remembered, not read: opening
+	// it waits for the notebook. A folder chosen in an earlier run stays the
+	// one to open, which is what remembering it means.
 	if dir := a.notesDirSetting(data); dir != "" {
-		a.setNotesDir(dir, false)
-	} else if dir := a.notesDefaultDir(); dir != "" {
-		// An empty setting restores the default rather than leaving the
-		// notebook on a folder chosen in an earlier run.
-		a.setNotesDir(dir, false)
+		a.opts.NotesDir = dir
+		if a.notebook != nil {
+			a.notebook.SetNotesDir(dir)
+		}
 	}
 	applyCommands(data.Commands)
 	for _, tab := range a.ws.Tabs() {
@@ -458,6 +522,8 @@ func (a *App) view(c *ui.Context) {
 	// the editors, Markdown and every panel read the theme as they draw,
 	// and a theme set after them would show for a frame in the one before.
 	c.SetTheme(theme.For(a.opts.Dark))
+	// The zoom is set before anything is built: it sizes the whole window.
+	c.SetZoom(a.zoomLevel)
 	theme := c.Theme()
 
 	ui.Column(c.Key("app")).Fill().Background(theme.Background).Children(func() {
@@ -472,11 +538,31 @@ func (a *App) view(c *ui.Context) {
 	})
 	a.paletteView(c)
 	a.helpView(c)
+	a.aboutView(c)
+	a.toastView(c)
+	// The open files are compared with the disk from the view, which is
+	// where a clock lives; a change made elsewhere asks what to do.
+	a.watchFiles(c)
+
 }
 
 // barInput builds the tab bar and applies what the user asked of it.
 func (a *App) barInput(c *ui.Context) {
-	in := workspace.Bar(c, a.ws, a.bar, a.opts.BarStyles)
+	styles := a.opts.BarStyles
+	styles.Icon = a.tabIcon
+	// The tab shown's own shortcuts close the tab bar at the right, as an
+	// editor keeps its views there, rather than in the status line at the
+	// foot of the window.
+	styles.Action = a.statusAction
+	styles.More = a.tabActionsMore
+	// The tab bar carries the tab's shortcuts, not its faults: a message
+	// belongs in the status line, where it has room for a whole sentence.
+	for _, it := range a.statusItems() {
+		if it.Kind == workspace.StatusAction && it.ID != statusIDDanger {
+			styles.Actions = append(styles.Actions, it)
+		}
+	}
+	in := workspace.Bar(c, a.ws, a.bar, styles)
 	switch {
 	case in.Close:
 		a.closeAt(in.CloseAt)
@@ -564,16 +650,26 @@ func (a *App) open(name string) {
 	if d, ok := tab.(*diff.Tab); ok && name == diffTool {
 		d.SeedOld(seed)
 	}
-	if a.win != nil {
-		a.win.Update(func() {})
-	}
+	a.draw()
 }
 
 // attach gives a fresh tab what it needs from the app: for now, the way to
-// ask its window for a frame when a goroutine finishes its work.
+// ask its window for a frame when a goroutine finishes its work, and the way
+// to say something about a write-back it could not place.
 func (a *App) attach(tab workspace.Tab, d tool.Descriptor) {
 	if r, ok := tab.(interface{ SetReload(func(func())) }); ok {
 		r.SetReload(a.reload)
+	}
+	if n, ok := tab.(interface{ SetNotice(func(string)) }); ok {
+		n.SetNotice(a.toast)
+	}
+	if s, ok := tab.(interface{ SetAfter(func(func())) }); ok {
+		s.SetAfter(a.reload)
+	}
+	if s, ok := tab.(interface {
+		SetSaveDialog(func(string, string) (string, error))
+	}); ok {
+		s.SetSaveDialog(a.askSavePath)
 	}
 	// The jq panel starts with the filters run before, and tells each one
 	// it runs, which the app keeps for the next time.
@@ -612,8 +708,10 @@ func (a *App) closeAt(i int) {
 	a.requestClose([]workspace.Tab{a.ws.Tabs()[i]}, false)
 }
 
-// draw asks for a frame.
+// draw asks for a frame and keeps context-sensitive native menu items in
+// step with the current tab.
 func (a *App) draw() {
+	a.installMenu()
 	if a.win != nil {
 		a.win.Update(func() {})
 	}

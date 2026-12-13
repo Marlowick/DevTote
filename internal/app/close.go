@@ -37,6 +37,19 @@ func (a *App) windowClose(e *mygo.CloseEvent) {
 
 // windowClosed is idempotent because Workspace.CloseAll forgets each tab.
 func (a *App) windowClosed() {
+	if a.openFiles != nil {
+		a.openFiles()
+		a.openFiles = nil
+	}
+	if a.droppedFiles != nil {
+		a.droppedFiles()
+		a.droppedFiles = nil
+	}
+	// What was open is remembered before the tabs are closed, so that the
+	// next run lands where this one left off, and what was unsaved is kept
+	// as a draft beside the file rather than lost with the window.
+	a.saveDirtyDrafts()
+	a.saveWorkspace()
 	a.allowWindowClose = false
 	a.quitRequested = false
 	a.sessionEnding = false
@@ -111,7 +124,7 @@ func (a *App) closeOne(tab workspace.Tab) bool {
 	}
 	if err := a.ws.Close(a.ws.IndexOf(tab)); err != nil {
 		log.Printf("app: close tab: %v", err)
-		a.toast(l10n.Tf("app.closeFailed", map[string]any{"error": err.Error()}))
+		a.toastError(l10n.Tf("app.closeFailed", map[string]any{"error": err.Error()}))
 		return false
 	}
 	a.draw()
@@ -175,7 +188,7 @@ func (a *App) confirmClose(tab workspace.Tab, saver workspace.Saver, rest []work
 		a.reload(func() {
 			if err != nil || result.Button != 0 && result.Button != 2 {
 				if err != nil {
-					a.toast(l10n.Tf("app.closeFailed", map[string]any{"error": err.Error()}))
+					a.toastError(l10n.Tf("app.closeFailed", map[string]any{"error": err.Error()}))
 				}
 				a.closeCanceled()
 				return
@@ -209,7 +222,7 @@ func (a *App) saveThenClose(tab workspace.Tab, saver workspace.Saver, rest []wor
 		return
 	}
 	if err != nil {
-		a.toast(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
+		a.toastError(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
 		a.closeCanceled()
 		return
 	}
@@ -231,7 +244,7 @@ func (a *App) saveAsThenClose(tab *editorTool.Tab, rest []workspace.Tab, windowC
 		})
 		a.reload(func() {
 			if err != nil {
-				a.toast(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
+				a.toastError(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
 				a.closeCanceled()
 				return
 			}
@@ -244,7 +257,7 @@ func (a *App) saveAsThenClose(tab *editorTool.Tab, rest []workspace.Tab, windowC
 				return
 			}
 			if err := tab.SaveAs(path); err != nil {
-				a.toast(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
+				a.toastError(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
 				a.closeCanceled()
 				return
 			}

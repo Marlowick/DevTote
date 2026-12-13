@@ -62,3 +62,64 @@ func TestTabBarShowsActiveTabCloseAndNew(t *testing.T) {
 		t.Errorf("close = %+v, want the first tab", got)
 	}
 }
+
+func TestDirtyTitleKeepsTheNameAndDrawsADot(t *testing.T) {
+	t.Setenv("MYGO_LOCALE", "en")
+	ws := New(NewRegistry())
+	if err := ws.Add(&barTestTab{id: 1, title: "Report", dirty: true}); err != nil {
+		t.Fatal(err)
+	}
+	tester := ui.NewTesterWith(func(c *ui.Context) {
+		c.SetTheme(theme.Light())
+		Bar(c, ws, NewBarState(), BarStyles{ShowClose: true})
+	}, 400, 80, ui.TesterOptions{})
+	// The name is the name: unsaved changes are the dot beside it, not a
+	// bullet in the title a reader has to strip.
+	if _, ok := tester.Access("Report"); !ok {
+		t.Fatalf("the tab is not named %q", "Report")
+	}
+	if _, ok := tester.Access("Report •"); ok {
+		t.Error("the title still carries the unsaved-changes mark")
+	}
+}
+
+func TestBarKeepsTheNewTabButtonWithTheTabsAndTheActionsAtTheRight(t *testing.T) {
+	t.Setenv("MYGO_LOCALE", "en")
+	ws := New(NewRegistry())
+	if err := ws.Add(&barTestTab{id: 1, title: "First"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.Add(&barTestTab{id: 2, title: "Second"}); err != nil {
+		t.Fatal(err)
+	}
+	styles := BarStyles{
+		ShowClose: true,
+		Actions:   []StatusItem{{ID: "format", Kind: StatusAction, Label: "Format"}},
+		Action:    func(c *ui.Context, it StatusItem) { ui.Button(c.Key(it.ID), it.Label) },
+	}
+	tester := ui.NewTesterWith(func(c *ui.Context) {
+		c.SetTheme(theme.Light())
+		Bar(c, ws, NewBarState(), styles)
+	}, 900, 80, ui.TesterOptions{})
+	tester.Frame()
+
+	last, _ := tester.Access("Second")
+	if _, ok := tester.AccessByRole(ui.RoleButton, "New tab"); !ok {
+		t.Fatal("the new-tab button is missing")
+	}
+	// The button that opens a tab stands beside the last tab, not at the far
+	// edge of the window.
+	newTabBounds, _ := tester.Find("New tab")
+	if newTabBounds.X < last.Bounds.X+last.Bounds.W-1 {
+		t.Errorf("new-tab button at x=%v, want after the last tab ending at %v",
+			newTabBounds.X, last.Bounds.X+last.Bounds.W)
+	}
+	// The actions close the row at the right.
+	action, ok := tester.Access("Format")
+	if !ok {
+		t.Fatal("the action is missing from the bar")
+	}
+	if action.Bounds.X <= newTabBounds.X {
+		t.Errorf("action at x=%v, want it right of the new-tab button at %v", action.Bounds.X, newTabBounds.X)
+	}
+}

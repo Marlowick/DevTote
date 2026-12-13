@@ -14,80 +14,171 @@ import (
 
 // installMenu builds the native menu from the same commands as the palette.
 // Stable command IDs keep the menu, shortcuts and palette behavior aligned.
+//
+// It follows the order every editor of the desktop uses — File, Edit, View,
+// Tools, Notes, Window, Help — with the application menu first, as macOS requires:
+// a person who knows one app of the platform knows this one. Appearance,
+// language and settings sit where a person looks for them rather than in a
+// menu of their own.
 func (a *App) installMenu() {
 	mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
-		{Role: mygo.RoleAppMenu},
-		{Label: l10n.T("menu.file"), Submenu: []*mygo.MenuItem{
-			{
-				Label:       l10n.T("menu.newText"),
-				Accelerator: "CmdOrCtrl+N",
-				Click:       func(*mygo.MenuItem, *mygo.Window) { a.newPlainFile() },
-			},
-			{
-				Label:       l10n.T("menu.newFromMode"),
-				Accelerator: "Ctrl+Alt+Cmd+N",
-				Click:       func(*mygo.MenuItem, *mygo.Window) { a.openNewFilePicker() },
-			},
-			mygo.Separator(),
-			a.commandMenuItem(cmdOpenFile, "CmdOrCtrl+O"),
-			a.recentFilesItem(),
-			a.commandMenuItem(cmdSave, "CmdOrCtrl+S"),
-			a.commandMenuItem(cmdSaveAs, "CmdOrCtrl+Shift+S"),
-			mygo.Separator(),
-			a.commandMenuItem(cmdCloseTab, "CmdOrCtrl+W"),
-			a.commandMenuItem(cmdCloseAll, ""),
-			{Role: mygo.RoleClose},
-			mygo.Separator(),
-			{Label: l10n.T("menu.notes"), Submenu: []*mygo.MenuItem{
-				a.commandMenuItem(cmdNotesNew, ""),
-				a.commandMenuItem(cmdNotesSearch, "CmdOrCtrl+Shift+N"),
-				a.commandMenuItem(cmdNotesReindex, ""),
-				a.commandMenuItem(cmdNotesFolder, ""),
-				a.commandMenuItem(cmdNotesChooseFolder, ""),
-			}},
-			{Label: l10n.T("menu.diff"), Submenu: []*mygo.MenuItem{
-				{
-					Label: l10n.T("command.openDiff.title"),
-					Click: func(*mygo.MenuItem, *mygo.Window) { a.open(diffTool) },
-				},
-				a.commandMenuItem(cmdCompareTab, ""),
-			}},
-		}},
+		a.appMenu(),
+		a.fileMenu(),
 		a.editMenu(),
-		{Label: l10n.T("menu.settings"), Submenu: []*mygo.MenuItem{
-			{
-				Label: l10n.T("menu.openSettings"),
-				Click: func(*mygo.MenuItem, *mygo.Window) {
-					if a.store == nil {
-						return
-					}
-					if err := mygo.Shell.OpenPath(a.store.Path()); err != nil {
-						a.toast(l10n.Tf("app.settingsOpenFailed", map[string]any{"error": err.Error()}))
-					}
-				},
-			},
-			{
-				Label: l10n.T("menu.reloadSettings"),
-				Click: func(*mygo.MenuItem, *mygo.Window) { a.reloadSettings() },
-			},
-		}},
-		{Label: l10n.T("menu.view"), Submenu: []*mygo.MenuItem{
-			a.commandMenuItem(cmdPalette, "CmdOrCtrl+K"),
-			mygo.Separator(),
-			a.languageMenu(),
-			a.themeMenu(),
-			a.commandMenuItem(cmdFont, ""),
-			mygo.Separator(),
-			a.commandMenuItem(cmdNextTab, "Ctrl+Tab"),
-			a.commandMenuItem(cmdPrevTab, "Ctrl+Shift+Tab"),
-			mygo.Separator(),
-			{Role: mygo.RoleToggleFullScreen},
-		}},
+		a.viewMenu(),
+		a.toolsMenu(),
+		a.notesMenu(),
 		{Role: mygo.RoleWindowMenu},
-		{Label: l10n.T("menu.help"), Role: mygo.RoleHelp, Submenu: []*mygo.MenuItem{
-			{Label: l10n.T("help.guide"), Click: func(*mygo.MenuItem, *mygo.Window) { a.showHelp() }},
-		}},
+		a.helpMenu(),
 	}))
+}
+
+// appMenu builds the application menu: about, the standard macOS services and
+// hiding, and quit. On the platforms that have no such menu the items are
+// what their menus call Quit and About anyway, so they are built here rather
+// than left to a role alone.
+func (a *App) appMenu() *mygo.MenuItem {
+	// The application menu takes the app's own name, as every macOS app's
+	// does, rather than a sentence: the menu bar reads DevTote beside the
+	// others, not "Application".
+	return &mygo.MenuItem{Label: a.appName, Submenu: []*mygo.MenuItem{
+		{
+			Label: l10n.Tf("menu.about", map[string]any{"app": a.appName}),
+			Click: func(*mygo.MenuItem, *mygo.Window) { a.showAbout() },
+		},
+		mygo.Separator(),
+		a.commandMenuItem(cmdSettings, "CmdOrCtrl+,"),
+		mygo.Separator(),
+		{Role: mygo.RoleServices},
+		mygo.Separator(),
+		{Role: mygo.RoleHide},
+		{Role: mygo.RoleHideOthers},
+		{Role: mygo.RoleUnhide},
+		mygo.Separator(),
+		{Role: mygo.RoleQuit},
+	}}
+}
+
+// fileMenu builds File: the ways a document is made, opened and written, and
+// the way a tab is closed. The mode chooser lives here because it makes a
+// document, not because it is an editor action.
+func (a *App) fileMenu() *mygo.MenuItem {
+	return &mygo.MenuItem{Label: l10n.T("menu.file"), Submenu: []*mygo.MenuItem{
+		{
+			Label:       l10n.T("menu.newText"),
+			Accelerator: "CmdOrCtrl+N",
+			Click:       func(*mygo.MenuItem, *mygo.Window) { a.newPlainFile() },
+		},
+		{
+			Label:       l10n.T("menu.newFromMode"),
+			Accelerator: "Ctrl+Alt+Cmd+N",
+			Click:       func(*mygo.MenuItem, *mygo.Window) { a.openNewFilePicker() },
+		},
+		mygo.Separator(),
+		a.commandMenuItem(cmdOpenFile, "CmdOrCtrl+O"),
+		a.recentFilesItem(),
+		mygo.Separator(),
+		a.commandMenuItem(cmdSave, "CmdOrCtrl+S"),
+		a.commandMenuItem(cmdSaveAs, "CmdOrCtrl+Shift+S"),
+		mygo.Separator(),
+		a.commandMenuItem(cmdCloseTab, "CmdOrCtrl+W"),
+		a.commandMenuItem(cmdCloseAll, ""),
+		{Role: mygo.RoleClose},
+	}}
+}
+
+// viewMenu builds View: what the window shows of the work, and how it looks.
+// A comparison starts from a document too, so it sits with the views that
+// show one rather than in the File menu.
+func (a *App) viewMenu() *mygo.MenuItem {
+	return &mygo.MenuItem{Label: l10n.T("menu.view"), Submenu: []*mygo.MenuItem{
+		a.commandMenuItem(cmdPalette, "CmdOrCtrl+K"),
+		mygo.Separator(),
+		{
+			Label: l10n.T("command.openDiff.title"),
+			Click: func(*mygo.MenuItem, *mygo.Window) { a.open(diffTool) },
+		},
+		a.commandMenuItem(cmdCompareTab, ""),
+		mygo.Separator(),
+		a.commandMenuItem(cmdNextTab, "Ctrl+Tab"),
+		a.commandMenuItem(cmdPrevTab, "Ctrl+Shift+Tab"),
+		mygo.Separator(),
+		a.themeMenu(),
+		a.languageMenu(),
+		a.commandMenuItem(cmdFont, ""),
+		mygo.Separator(),
+		{Role: mygo.RoleToggleFullScreen},
+	}}
+}
+
+// toolsMenu exposes the current editor's panels and the standalone tools
+// through the native menu bar as well as the command palette.
+func (a *App) toolsMenu() *mygo.MenuItem {
+	items := []*mygo.MenuItem{}
+	if a.ws != nil {
+		if e, ok := editorOf(a.ws.Current()); ok {
+			for _, panel := range a.editorPanelItems(e) {
+				items = append(items, a.commandItemMenu(panel, ""))
+			}
+		}
+	}
+	standalone := []*mygo.MenuItem{}
+	for _, item := range a.commands {
+		name, ok := toolName(item.ID)
+		if !ok || name == diffTool {
+			continue
+		}
+		standalone = append(standalone, a.commandItemMenu(item, ""))
+	}
+	if len(items) > 0 && len(standalone) > 0 {
+		items = append(items, mygo.Separator())
+	}
+	items = append(items, standalone...)
+	return &mygo.MenuItem{
+		Label:    l10n.T("menu.tools"),
+		Submenu:  items,
+		Disabled: len(items) == 0,
+	}
+}
+
+// notesMenu builds Notes, its name saying what it holds: a person looking
+// for the notebook finds it in the menu bar, not inside File.
+func (a *App) notesMenu() *mygo.MenuItem {
+	return &mygo.MenuItem{Label: l10n.T("menu.notes"), Submenu: []*mygo.MenuItem{
+		a.commandMenuItem(cmdNotesNew, ""),
+		a.commandMenuItem(cmdNotesSearch, "CmdOrCtrl+Shift+N"),
+		mygo.Separator(),
+		a.commandMenuItem(cmdNotesFolder, ""),
+		a.commandMenuItem(cmdNotesChooseFolder, ""),
+		a.commandMenuItem(cmdNotesReindex, ""),
+	}}
+}
+
+// helpMenu builds Help: the guide, the keys, the optional programs, and the
+// two places the settings file is opened and read again from.
+func (a *App) helpMenu() *mygo.MenuItem {
+	return &mygo.MenuItem{Label: l10n.T("menu.help"), Role: mygo.RoleHelp, Submenu: []*mygo.MenuItem{
+		{Label: l10n.T("help.guide"), Click: func(*mygo.MenuItem, *mygo.Window) { a.showHelp() }},
+		{Label: l10n.T("help.tutorials"), Click: func(*mygo.MenuItem, *mygo.Window) { a.openGuides() }},
+		{Label: l10n.T("help.shortcuts"), Click: func(*mygo.MenuItem, *mygo.Window) { a.showShortcuts() }},
+		{Label: l10n.T("help.helpers"), Click: func(*mygo.MenuItem, *mygo.Window) { a.showHelpers() }},
+		mygo.Separator(),
+		{
+			Label: l10n.T("menu.openSettings"),
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				if a.store == nil {
+					return
+				}
+				if err := mygo.Shell.OpenPath(a.store.Path()); err != nil {
+					a.toastError(l10n.Tf("app.settingsOpenFailed", map[string]any{"error": err.Error()}))
+				}
+			},
+		},
+		{
+			Label: l10n.T("menu.reloadSettings"),
+			Click: func(*mygo.MenuItem, *mygo.Window) { a.reloadSettings() },
+		},
+	}}
 }
 
 // commandMenuItem reuses a palette command's title and disabled state. The
@@ -100,11 +191,15 @@ func (a *App) commandMenuItem(id, accelerator string) *mygo.MenuItem {
 			break
 		}
 	}
+	return a.commandItemMenu(item, accelerator)
+}
+
+func (a *App) commandItemMenu(item command.Item, accelerator string) *mygo.MenuItem {
 	return &mygo.MenuItem{
 		Label:       a.menuTitle(item),
 		Accelerator: accelerator,
 		Disabled:    item.Disabled,
-		Click:       func(*mygo.MenuItem, *mygo.Window) { a.run(id) },
+		Click:       func(*mygo.MenuItem, *mygo.Window) { a.run(item.ID) },
 	}
 }
 
@@ -138,7 +233,7 @@ func (a *App) recentFilesItem() *mygo.MenuItem {
 			Label:    filepath.Base(path),
 			Subtitle: filepath.Dir(path),
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.reload(func() { a.openPath(path) })
+				a.reload(func() { a.openRecent(path) })
 			},
 		})
 	}
@@ -186,8 +281,12 @@ func (a *App) findInEditor(withReplacement bool) {
 		a.toast(l10n.T("app.noTextFind"))
 		return
 	}
-	e.OpenFind()
 	if withReplacement {
 		e.OpenReplace()
+	} else {
+		e.OpenFind()
 	}
+	// The bar is built in the frame that follows: the window is asked for
+	// one here, so that Cmd+F shows its field in the same breath.
+	a.draw()
 }

@@ -43,22 +43,22 @@ type noteSearchState struct {
 }
 
 // loadNotes reads the notes directory into the index and prepares the
-// palette's items. It runs once the window is ready, when the app can ask
-// where the user's documents are.
+// palette's items. It runs when the notebook is first opened or searched, so
+// that a session that never touches notes never touches the notes folder.
+//
+// A person who has chosen no folder yet is asked for one first: the notes go
+// somewhere they chose, rather than into a folder the app picked for them.
 func (a *App) loadNotes() {
-	dir := a.opts.NotesDir
-	if dir == "" && a.store != nil {
-		dir = a.notesDirSetting(a.store.Data())
-	}
+	dir := a.notesFolderChosen()
 	if dir == "" {
-		dir = a.notesDefaultDir()
+		a.askForNotesFolder()
+		return
 	}
-	// A folder with no notes in it gets the samples, so that the notebook
-	// has something to show and the Markdown and its links can be tried.
-	if written, err := notes.WriteSamples(dir); err != nil {
-		log.Printf("app: writing sample notes in %s: %v", dir, err)
-	} else if written > 0 {
-		log.Printf("app: wrote %d sample notes in %s", written, dir)
+	// The tutorials ship inside the app and are not written here: a folder
+	// of one's own notes holds only one's own notes. Guides an earlier
+	// release seeded are taken out, unless they were edited.
+	if removed := notes.RemoveSamples(dir); removed > 0 {
+		log.Printf("app: removed %d seeded sample notes from %s", removed, dir)
 	}
 	a.notes = a.readNotes(dir)
 	if a.notebook != nil {
@@ -66,6 +66,58 @@ func (a *App) loadNotes() {
 		// opened while the window was starting its folder.
 		a.prepareNotebook(a.notebook)
 	}
+}
+
+// notesFolderChosen returns the notes folder the person chose, empty when
+// none was chosen yet: a first run, or a settings file without one.
+func (a *App) notesFolderChosen() string {
+	if a.opts.NotesDir != "" {
+		return a.opts.NotesDir
+	}
+	if a.store == nil {
+		return ""
+	}
+	return a.notesDirSetting(a.store.Data())
+}
+
+// askForNotesFolder asks where notes should live, before anything reads a
+// folder: the answer is kept in the settings, and the notes are read from it.
+func (a *App) askForNotesFolder() {
+	if a.askingNotesFolder {
+		return
+	}
+	a.askingNotesFolder = true
+	suggest := a.notesDefaultDir()
+	picker := a.openDialog
+	if picker == nil {
+		picker = mygo.Dialog.Open
+	}
+	win := a.win
+	go func() {
+		paths, err := picker(mygo.OpenDialogOptions{
+			Parent:            win,
+			Title:             l10n.T("notes.chooseFolder"),
+			Message:           l10n.T("notes.chooseFolderFirst"),
+			DefaultPath:       suggest,
+			Directory:         true,
+			CreateDirectories: true,
+		})
+		a.reload(func() {
+			a.askingNotesFolder = false
+			if err != nil {
+				a.toastError(l10n.Tf("notes.chooseFolderFailed", map[string]any{"error": err.Error()}))
+				return
+			}
+			if len(paths) == 0 || paths[0] == "" {
+				// Cancelled: the notes stay unread, and the next attempt
+				// asks again rather than reading a folder nobody chose.
+				return
+			}
+			if a.setNotesDir(paths[0], true) {
+				a.loadNotes()
+			}
+		})
+	}()
 }
 
 // readNotes reads dir, and reports what went wrong without failing: a notes
@@ -178,7 +230,7 @@ func (a *App) deleteNote(req notes.DeleteRequest) {
 				// The file stayed, and so does the card and its unsaved
 				// text: saving works again once the dialog is gone.
 				req.Cancel()
-				a.toast(l10n.Tf("notes.deleteFailed", map[string]any{"error": err.Error()}))
+				a.toastError(l10n.Tf("notes.deleteFailed", map[string]any{"error": err.Error()}))
 				return
 			}
 			a.refreshNotes()
@@ -207,7 +259,7 @@ func (a *App) newNote() {
 	if nb == nil {
 		tab, err := a.ws.Open(notebookTool)
 		if err != nil {
-			a.toast(l10n.Tf("notes.newFailed", map[string]any{"error": err.Error()}))
+			a.toastError(l10n.Tf("notes.newFailed", map[string]any{"error": err.Error()}))
 			return
 		}
 		nb, _ = tab.(*notes.Notebook)
@@ -218,7 +270,7 @@ func (a *App) newNote() {
 		a.notebook = nb
 	}
 	if _, err := nb.NewNote(); err != nil {
-		a.toast(l10n.Tf("notes.newFailed", map[string]any{"error": err.Error()}))
+		a.toastError(l10n.Tf("notes.newFailed", map[string]any{"error": err.Error()}))
 		return
 	}
 	if i := a.ws.IndexOf(nb); i >= 0 {
@@ -450,7 +502,7 @@ func (a *App) saveNotebook() {
 			err = e.Save()
 		}
 		if err != nil {
-			a.toast(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
+			a.toastError(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
 		}
 	}
 	a.refreshNotes()
@@ -479,10 +531,10 @@ func (a *App) openNotesFolder() {
 		return
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		a.toast(l10n.Tf("notes.noFolder", map[string]any{"error": err.Error()}))
+		a.toastError(l10n.Tf("notes.noFolder", map[string]any{"error": err.Error()}))
 		return
 	}
 	if err := mygo.Shell.OpenPath(dir); err != nil {
-		a.toast(l10n.Tf("notes.cannotOpen", map[string]any{"folder": filepath.Base(dir), "error": err.Error()}))
+		a.toastError(l10n.Tf("notes.cannotOpen", map[string]any{"folder": filepath.Base(dir), "error": err.Error()}))
 	}
 }

@@ -3,6 +3,8 @@ package icons
 import (
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestEveryDrawingParses(t *testing.T) {
@@ -37,4 +39,23 @@ func containsAll(s string, parts ...string) bool {
 		}
 	}
 	return true
+}
+
+func TestTabMarksParse(t *testing.T) {
+	for name, svg := range map[string]*ui.SVG{
+		"file-code":     FileCode,
+		"file-data":     FileData,
+		"file-markdown": FileMarkdown,
+		"file-text":     FileText,
+		"file-calc":     FileCalc,
+		"file-diff":     FileDiff,
+		"notebook":      Notebook,
+		"tool":          Tool,
+		"time":          Time,
+		"settings":      Settings,
+	} {
+		if svg == nil {
+			t.Errorf("%s parsed as nil", name)
+		}
+	}
 }

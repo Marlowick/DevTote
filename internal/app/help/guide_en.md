@@ -10,7 +10,7 @@ Use **Cmd/Ctrl+S** to save and **Cmd/Ctrl+Shift+S** for Save As. Unsaved documen
 
 ## Find a tool
 
-Open the command palette with **Cmd/Ctrl+K**. Type a tool name or a search alias. Tools such as Regex, jq, URL, Base64, Convert, Mermaid, PlantUML, QR, and curl open beside the current editor.
+Open **Tools** in the menu bar to browse the panels available for the current editor, including Regex, jq, URL, Base64, Convert, Mermaid, PlantUML, QR, and curl. You can also press **Cmd/Ctrl+K** and type a tool name or search alias in the command palette.
 
 ## Tools read a source
 
@@ -18,15 +18,15 @@ A palette command reads the current editor. Right-click and choose **Tools** to 
 
 ## Compare two texts
 
-Open **File → Diff → Open diff**. A starts with the current document and B is empty. Edit either side, then choose **Diff** to compare.
+Open **View → Open comparison page**. A starts with the current document and B is empty. Edit either side, then choose **Diff** to compare.
 
 ## Notes
 
-Notes are Markdown files. Use **New note** to create one, or **Search notes** to find one. Notes support tags, backlinks, images, and Mermaid/PlantUML diagrams.
+Notes are Markdown files. Use **Notes → New note** to create one, or **Notes → Search notes** to find one. Notes support tags, backlinks, images, and Mermaid/PlantUML diagrams.
 
 ## Choose the notes folder
 
-Set `notesDir` in `settings.json`, or use **File → Notes → Choose notes folder…**. The selected folder is used for reading and creating notes. Existing files are not moved automatically. Save any edited notes before changing the folder.
+Set `notesDir` in `settings.json`, or use **Notes → Choose notes folder…**. The selected folder is used for reading and creating notes. Existing files are not moved automatically. Save any edited notes before changing the folder.
 
 ## Shortcuts
 

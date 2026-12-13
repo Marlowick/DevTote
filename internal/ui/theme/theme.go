@@ -94,6 +94,11 @@ func SetUIFont(name string) { uiFont = strings.TrimSpace(name) }
 // UIFont returns the family in use, empty for the system sans.
 func UIFont() string { return uiFont }
 
+// ControlFontSize is the type size of the window's chrome — tab titles, status
+// text, toolbar buttons — one step below the body so that the work area reads
+// first, and large enough to stay crisp on the platform's text layout.
+const ControlFontSize float32 = 13
+
 // Light returns the GitHub theme for a light appearance.
 func Light() *ui.Theme {
 	return &ui.Theme{
@@ -272,6 +277,17 @@ func OutlineVariant(t *ui.Theme) ui.Color {
 		return ui.Hex(darkBorderMuted)
 	}
 	return ui.Hex(lightBorderMuted)
+}
+
+// TabStrip is the face of the strip the tabs sit on: a step darker than the
+// page in the light appearance, a step lighter than it in the dark, so that
+// the tab shown — drawn on the page's own canvas — stands out of it rather
+// than blending into it.
+func TabStrip(t *ui.Theme) ui.Color {
+	if t.Dark {
+		return ui.Hex("#21262d")
+	}
+	return ui.Hex("#eaeef2")
 }
 
 // Navigation is the face of Primer's side navigation.

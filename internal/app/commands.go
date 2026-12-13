@@ -26,6 +26,7 @@ const (
 	cmdCompareTab  = "diff.compareWith"
 	cmdPalette     = "app.palette"
 	cmdFont        = "app.font"
+	cmdSettings    = "app.settings"
 	cmdQuit        = "app.quit"
 	cmdLangSystem  = "app.language.system"
 	cmdLangEnglish = "app.language.en"
@@ -85,6 +86,7 @@ func (a *App) buildCommands() []command.Item {
 		{cmdNotesChooseFolder, "command.chooseNotesFolder", tool.CategoryNotes, command.Shortcut{}, false},
 		{cmdNotesDelete, "command.deleteNote", tool.CategoryNotes, command.Shortcut{}, !a.canDeleteNote()},
 		{cmdPalette, "command.palette", tool.CategoryApplication, command.Shortcut{Mods: ui.Cmd, Key: ui.KeyK}, false},
+		{cmdSettings, "command.settings", tool.CategoryApplication, command.Shortcut{Mods: ui.Cmd, Key: ui.KeyComma}, false},
 		{cmdFont, "command.font", tool.CategoryApplication, command.Shortcut{}, false},
 		{cmdQuit, "command.quit", tool.CategoryApplication, command.Shortcut{Mods: ui.Cmd, Key: ui.KeyQ}, false},
 	}
@@ -171,8 +173,16 @@ func (a *App) run(id string) {
 		a.open(name)
 		return
 	}
+	if name, ok := strings.CutPrefix(id, newFilePrefix); ok {
+		if a.isEditorModeTool(name) {
+			a.open(name)
+			return
+		}
+	}
 	switch id {
 	case cmdNewTab:
+		// One command, one behavior: the palette, the menu and Cmd+T all
+		// open a plain editor, as an editor's New does.
 		a.newEditor()
 	case cmdSave:
 		a.saveTab()
@@ -213,6 +223,8 @@ func (a *App) run(id string) {
 		}
 	case cmdPalette:
 		a.openPalette()
+	case cmdSettings:
+		a.openSettings()
 	case cmdFont:
 		a.openFontPicker()
 	case cmdQuit:
@@ -246,18 +258,6 @@ func (a *App) closeAll() {
 	a.requestClose(append([]workspace.Tab(nil), a.ws.Tabs()...), false)
 }
 
-// toast shows a message over the window for a moment.
-func (a *App) toast(msg string) {
-	if a.win == nil {
-		return
-	}
-	a.win.Update(func() {
-		// A toast belongs to the view; the app reports the message
-		// through the palette's empty text until views can raise one.
-		a.palette.EmptyText = msg
-	})
-}
-
 // bindShortcuts declares the app's keys on the window, so that they arrive
 // wherever the focus is: a code editor takes the keyboard once it is
 // clicked, and a key polled with Context.Shortcut from the root is not
@@ -276,7 +276,9 @@ func (a *App) bindShortcuts(c *ui.Context) {
 	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyN, a.openNotesSearch)
 	c.OnWindowShortcut(ui.Cmd, ui.KeyN, a.newPlainFile)
 	c.OnWindowShortcut(ui.Cmd|ui.Alt|ui.Ctrl, ui.KeyN, a.openNewFilePicker)
-	c.OnWindowShortcut(ui.Cmd, ui.KeyT, func() { a.open(a.defaultTool) })
+	// Cmd+T goes through the same command as the palette and the menu, so
+	// that one chord cannot mean a second kind of new tab.
+	c.OnWindowShortcut(ui.Cmd, ui.KeyT, func() { a.run(cmdNewTab) })
 	// Cmd+1 to Cmd+9 choose a tab by its place, as browsers and editors do.
 	for i, key := range numberKeys {
 		index := i
@@ -296,6 +298,13 @@ func (a *App) bindShortcuts(c *ui.Context) {
 	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyS, func() { a.run(cmdSaveAs) })
 	c.OnWindowShortcut(ui.Cmd, ui.KeyO, func() { a.run(cmdOpenFile) })
 	c.OnWindowShortcut(ui.Cmd, ui.KeyEnter, func() { a.run(cmdRun) })
+	// The window's own size, as an editor binds it: Cmd+= enlarges (the key
+	// beside the minus, wherever the layout puts the plus), Cmd+- narrows,
+	// and Cmd+0 puts it back.
+	c.OnWindowShortcut(ui.Cmd, ui.KeyEqual, func() { a.zoomBy(1) })
+	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyEqual, func() { a.zoomBy(1) })
+	c.OnWindowShortcut(ui.Cmd, ui.KeyMinus, func() { a.zoomBy(-1) })
+	c.OnWindowShortcut(ui.Cmd, ui.Key0, a.resetZoom)
 }
 
 // numberKeys are the digits Cmd takes to a tab, in the order the tabs are
@@ -334,6 +343,10 @@ var appKeys = []struct {
 	{ui.Cmd | ui.Shift, ui.KeyS},
 	{ui.Cmd, ui.KeyO},
 	{ui.Cmd, ui.KeyEnter},
+	{ui.Cmd, ui.KeyEqual},
+	{ui.Cmd | ui.Shift, ui.KeyEqual},
+	{ui.Cmd, ui.KeyMinus},
+	{ui.Cmd, ui.Key0},
 }
 
 // editorBindings returns the editor's default bindings, without the chords

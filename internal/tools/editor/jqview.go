@@ -1,6 +1,8 @@
 package editor
 
 import (
+	uieditor "github.com/egoist/mygo/ui/editor"
+
 	"github.com/Marlowick/DevTote/internal/tools/editor/jq"
 )
 
@@ -27,22 +29,30 @@ func (t *Tab) advanceJQ() {
 
 // OpenFind opens the editor's find bar, on the text that was selected or
 // the word at the caret, as Cmd+F does: the menu's Find calls it.
+//
+// The bar is opened by the editor's own command, not by State.Find: only
+// the command takes the focus into the query field, which is what Cmd+F
+// must do — a bar that opens with the caret still in the text is a bar the
+// user types past.
 func (t *Tab) OpenFind() {
 	if t.state == nil {
 		return
 	}
-	q := ""
-	if sels := t.state.Selections(); len(sels) == 1 && !sels[0].Empty() {
-		start, end := sels[0].Start(), sels[0].End()
-		if end <= t.buf.Len() {
-			q = t.buf.Slice(start, end)
-		}
+	if !t.state.Run(uieditor.Find) {
+		t.state.Find("")
 	}
-	t.state.Find(q)
 }
 
-// OpenReplace opens the editor's find bar, where replacing is done.
-func (t *Tab) OpenReplace() { t.OpenFind() }
+// OpenReplace opens the editor's find bar with its replacement field, where
+// replacing is done.
+func (t *Tab) OpenReplace() {
+	if t.state == nil {
+		return
+	}
+	if !t.state.Run(uieditor.FindReplace) {
+		t.OpenFind()
+	}
+}
 
 // SetJQRecipes gives the panel the filters a person keeps at hand, as the
 // app read them from its settings.

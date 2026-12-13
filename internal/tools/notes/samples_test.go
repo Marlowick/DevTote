@@ -3,87 +3,9 @@ package notes
 import (
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/Marlowick/DevTote/internal/l10n"
 )
-
-func TestWriteSamplesSeedsTutorialsOnce(t *testing.T) {
-	dir := t.TempDir()
-	written, err := WriteSamples(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if written != len(DefaultSamples()) {
-		t.Fatalf("wrote %d notes, want %d", written, len(DefaultSamples()))
-	}
-	for _, sample := range DefaultSamples() {
-		data, err := os.ReadFile(filepath.Join(dir, sample.File))
-		if err != nil {
-			t.Fatalf("%s: %v", sample.File, err)
-		}
-		if string(data) != sample.Text {
-			t.Errorf("%s does not hold its tutorial", sample.File)
-		}
-	}
-	for _, asset := range sampleAssets() {
-		if _, err := os.Stat(filepath.Join(dir, asset.File)); err != nil {
-			t.Errorf("asset %s: %v", asset.File, err)
-		}
-	}
-	if version, ok := readSamplesManifest(filepath.Join(dir, samplesManifest)); !ok || version != samplesVersion {
-		t.Fatalf("manifest = %d, %v; want version %d", version, ok, samplesVersion)
-	}
-
-	// A tutorial the user deletes stays deleted.
-	if err := os.Remove(filepath.Join(dir, "mermaid-guide.md")); err != nil {
-		t.Fatal(err)
-	}
-	if written, err := WriteSamples(dir); err != nil || written != 0 {
-		t.Fatalf("second seed wrote %d, %v; want none", written, err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "mermaid-guide.md")); !os.IsNotExist(err) {
-		t.Error("the deleted tutorial came back")
-	}
-}
-
-func TestWriteSamplesRemovesOnlyUntouchedBuiltinNotes(t *testing.T) {
-	dir := t.TempDir()
-	welcome := filepath.Join(dir, "welcome.md")
-	builtin := l10n.RawIn("en", "notes.sample.welcome")
-	if builtin == "" || builtin == "notes.sample.welcome" {
-		t.Fatal("the legacy welcome sample is missing")
-	}
-	if err := os.WriteFile(welcome, []byte(builtin), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	edited := filepath.Join(dir, "markdown-demo.md")
-	if err := os.WriteFile(edited, []byte("# Mine\n\nEdited after the seed.\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	mine := filepath.Join(dir, "mine.md")
-	if err := os.WriteFile(mine, []byte("# Mine\n\nA user's note.\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := WriteSamples(dir); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(welcome); !os.IsNotExist(err) {
-		t.Error("the untouched built-in welcome note was not removed")
-	}
-	if data, err := os.ReadFile(edited); err != nil || !strings.Contains(string(data), "Edited after the seed") {
-		t.Errorf("the edited legacy note was changed: %q, %v", data, err)
-	}
-	if data, err := os.ReadFile(mine); err != nil || !strings.Contains(string(data), "A user's note") {
-		t.Errorf("the user's note was changed: %q, %v", data, err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "notebook-guide.md")); err != nil {
-		t.Error("the tutorials were not seeded beside an existing note")
-	}
-}
 
 func TestDefaultSamplesAreEnglishTutorials(t *testing.T) {
 	files := make(map[string]bool, len(DefaultSamples()))
@@ -109,17 +31,83 @@ func TestDefaultSamplesAreEnglishTutorials(t *testing.T) {
 	}
 }
 
-func TestWriteSamplesRespectsTheEarlierManifest(t *testing.T) {
+func TestRemoveSamplesDeletesOnlyUntouchedGuides(t *testing.T) {
 	dir := t.TempDir()
-	manifest := `{"version": ` + strconv.Itoa(samplesVersion) + `}`
-	if err := os.WriteFile(filepath.Join(dir, legacySamplesManifest), []byte(manifest), 0o644); err != nil {
+	// A folder an earlier release seeded carries its manifest.
+	if err := os.WriteFile(filepath.Join(dir, samplesManifest), []byte(`{"version":2}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	written, err := WriteSamples(dir)
-	if err != nil {
+	guide := filepath.Join(dir, "notebook-guide.md")
+	builtin := embeddedFile("samples/notebook-guide.md")
+	if err := os.WriteFile(guide, builtin, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if written != 0 {
-		t.Fatalf("an earlier manifest reseeded %d notes", written)
+	edited := filepath.Join(dir, "markdown-guide.md")
+	if err := os.WriteFile(edited, []byte("# Mine\n\nEdited after the seed.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mine := filepath.Join(dir, "mine.md")
+	if err := os.WriteFile(mine, []byte("# Mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if removed := RemoveSamples(dir); removed != 1 {
+		t.Fatalf("removed %d files, want the untouched guide only", removed)
+	}
+	if _, err := os.Stat(guide); !os.IsNotExist(err) {
+		t.Error("the untouched guide was left in the notes folder")
+	}
+	if data, err := os.ReadFile(edited); err != nil || !strings.Contains(string(data), "Edited after") {
+		t.Errorf("an edited guide was removed: %q, %v", data, err)
+	}
+	if _, err := os.Stat(mine); err != nil {
+		t.Errorf("a note of the person's own was removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, samplesManifest)); !os.IsNotExist(err) {
+		t.Error("the seed manifest was left behind")
+	}
+}
+
+func TestRemoveSamplesLeavesAnUnseededFolderAlone(t *testing.T) {
+	dir := t.TempDir()
+	guide := filepath.Join(dir, "notebook-guide.md")
+	if err := os.WriteFile(guide, embeddedFile("samples/notebook-guide.md"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if removed := RemoveSamples(dir); removed != 0 {
+		t.Fatalf("removed %d files from a folder this release never seeded", removed)
+	}
+	if _, err := os.Stat(guide); err != nil {
+		t.Error("a guide without a manifest was removed")
+	}
+}
+
+func TestDefaultSamplesAreReadNotWritten(t *testing.T) {
+	for _, sample := range DefaultSamples() {
+		if sample.Text == "" || !strings.HasPrefix(sample.Text, "---\ntitle: ") {
+			t.Errorf("%s has no embedded text", sample.File)
+		}
+	}
+}
+
+func TestSamplesFollowTheInterfaceLanguage(t *testing.T) {
+	english := SamplesIn("en")
+	chinese := SamplesIn("zh-Hans")
+	if len(english) != len(chinese) || len(english) == 0 {
+		t.Fatalf("tutorials: %d English, %d Chinese", len(english), len(chinese))
+	}
+	for i := range english {
+		if english[i].File != chinese[i].File {
+			t.Errorf("tutorial %d is %q in English and %q in Chinese", i, english[i].File, chinese[i].File)
+		}
+		if english[i].Text == chinese[i].Text {
+			t.Errorf("%s reads the same in both languages", english[i].File)
+		}
+	}
+	if !strings.Contains(chinese[0].Text, "笔记") {
+		t.Errorf("the Chinese notebook guide = %q", chinese[0].Text[:60])
+	}
+	// A locale the catalog does not ship reads English.
+	if got := SamplesIn("fr"); got[0].Text != english[0].Text {
+		t.Error("an unknown locale did not fall back to English")
 	}
 }

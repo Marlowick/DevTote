@@ -28,14 +28,19 @@ type Command struct {
 	Diff string
 	// Files are the files to open, when it was asked for files.
 	Files []string
-	// Err says what the arguments asked for and cannot be done, which the
-	// window shows once it opens.
+	// Immediate reports that the command finishes in the terminal.
+	Immediate bool
+	// Output is help or version text for standard output.
+	Output string
+	// ExitCode is zero for success, 2 for usage errors, and 1 for I/O errors.
+	ExitCode int
+	// Err is the diagnostic for an immediate command that cannot finish.
 	Err error
 }
 
 // Read reads the arguments and the input, which is the program's own stdin
-// for a diff.
-func Read(args []string, stdin io.Reader) Command {
+// for a diff. Commands that need no window are completed before GUI startup.
+func Read(args []string, stdin io.Reader, version string) Command {
 	if len(args) == 0 {
 		return Command{}
 	}
@@ -43,11 +48,19 @@ func Read(args []string, stdin io.Reader) Command {
 	case "diff":
 		return readDiff(args[1:], stdin)
 	case "help", "-h", "--help":
-		return Command{Err: fmt.Errorf("%s", usage)}
+		return Command{Immediate: true, Output: usage}
+	case "version", "-v", "--version":
+		return Command{Immediate: true, Output: "devtote " + version}
 	default:
-		// Anything else is taken as files to open.
+		if strings.HasPrefix(args[0], "-") {
+			return immediateError(fmt.Errorf("unknown option %s", args[0]), 2)
+		}
 		return Command{Files: args}
 	}
+}
+
+func immediateError(err error, code int) Command {
+	return Command{Immediate: true, Err: err, ExitCode: code}
 }
 
 // readDiff reads what a diff command was given: no argument means the diff
@@ -57,20 +70,18 @@ func readDiff(rest []string, stdin io.Reader) Command {
 	case 0:
 		data, err := readBounded(stdin, maxInputSize)
 		if err != nil {
-			return Command{Err: err}
+			return immediateError(err, 1)
 		}
 		if strings.TrimSpace(string(data)) == "" {
-			return Command{Err: fmt.Errorf("no diff on the input: pipe one in, or name two files")}
+			return immediateError(fmt.Errorf("no diff on the input: pipe one in, or name two files"), 1)
 		}
 		return Command{Diff: string(data)}
 	case 1:
-		// One file and no other: what `diff a.txt -` would be given, the
-		// diff itself is on stdin.
-		return readDiff(nil, stdin)
+		return immediateError(fmt.Errorf("diff takes two files, or none and a diff on the input"), 2)
 	case 2:
 		return compareFiles(rest[0], rest[1]) //nolint:gosec // The switch guarantees two arguments.
 	default:
-		return Command{Err: fmt.Errorf("diff takes two files, or none and a diff on the input")}
+		return immediateError(fmt.Errorf("diff takes two files, or none and a diff on the input"), 2)
 	}
 }
 
@@ -79,11 +90,11 @@ func readDiff(rest []string, stdin io.Reader) Command {
 func compareFiles(a, b string) Command {
 	oldText, err := readFile(a)
 	if err != nil {
-		return Command{Err: err}
+		return immediateError(err, 1)
 	}
 	newText, err := readFile(b)
 	if err != nil {
-		return Command{Err: err}
+		return immediateError(err, 1)
 	}
 	return Command{Diff: Unified(string(oldText), string(newText), a, b)}
 }
@@ -112,6 +123,8 @@ func readFile(path string) ([]byte, error) {
 const usage = `usage:
   devtote                      open the window
   devtote a.txt b.txt          open files in tabs
-  diff a.txt b.txt | devtote diff
-                                show a diff in a tab
-  devtote diff a.txt b.txt     show the diff of two files in a tab`
+  devtote diff a.txt b.txt     show the diff of two files in a tab
+  diff -u a.txt b.txt | devtote diff
+                                show a unified diff in a tab
+  devtote -h, --help           show this help
+  devtote -v, --version        show the version`

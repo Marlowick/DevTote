@@ -30,7 +30,7 @@ func (a *App) chooseNotesFolder() {
 			CreateDirectories: true,
 		})
 		if err != nil {
-			a.toast(l10n.Tf("notes.chooseFolderFailed", map[string]any{"error": err.Error()}))
+			a.toastError(l10n.Tf("notes.chooseFolderFailed", map[string]any{"error": err.Error()}))
 			return
 		}
 		if len(paths) == 0 || paths[0] == "" {
@@ -68,16 +68,18 @@ func (a *App) setNotesDir(dir string, persist bool) bool {
 	}
 	info, err := os.Stat(dir)
 	if err == nil && !info.IsDir() {
-		a.toast(l10n.Tf("notes.notFolder", map[string]any{"path": dir}))
+		a.toastError(l10n.Tf("notes.notFolder", map[string]any{"path": dir}))
 		return false
 	}
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) && persist {
+		// A folder the person chose is made for them: a notes folder that
+		// does not exist yet is one they are about to write in.
 		if err := os.MkdirAll(dir, 0o750); err != nil {
-			a.toast(l10n.Tf("notes.chooseFolderFailed", map[string]any{"error": err.Error()}))
+			a.toastError(l10n.Tf("notes.chooseFolderFailed", map[string]any{"error": err.Error()}))
 			return false
 		}
-	} else if err != nil {
-		a.toast(l10n.Tf("notes.chooseFolderFailed", map[string]any{"error": err.Error()}))
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		a.toastError(l10n.Tf("notes.chooseFolderFailed", map[string]any{"error": err.Error()}))
 		return false
 	}
 	if a.notes != nil && filepath.Clean(a.notes.Dir) == filepath.Clean(dir) {
@@ -90,7 +92,7 @@ func (a *App) setNotesDir(dir string, persist bool) bool {
 	if a.notebook != nil && a.notebook.Len() > 0 {
 		for _, e := range a.notebook.Editors() {
 			if e.Dirty() || e.IsNew() {
-				a.toast(l10n.T("notes.switchWhileEditing"))
+				a.toastError(l10n.T("notes.switchWhileEditing"))
 				return false
 			}
 		}

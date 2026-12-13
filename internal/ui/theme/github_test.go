@@ -106,3 +106,15 @@ func TestUIFontAppliesToInterfaceAndMarkdown(t *testing.T) {
 		t.Error("clearing the font did not return to the system sans")
 	}
 }
+
+func TestTabStripSeparatesTheChosenTab(t *testing.T) {
+	// The tab shown is drawn on the page's canvas, so the strip it stands on
+	// must be another colour for the choice to be visible at all.
+	for _, dark := range []bool{false, true} {
+		th := For(dark)
+		strip := TabStrip(th)
+		if strip == th.Background {
+			t.Errorf("dark=%v: the tab strip is the page's own colour", dark)
+		}
+	}
+}

@@ -1,9 +1,70 @@
 package settings
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestOpenReportsSettingsErrors(t *testing.T) {
+	t.Run("missing file is a fresh start", func(t *testing.T) {
+		store := Open(filepath.Join(t.TempDir(), "missing.json"))
+		if store.Err() != nil {
+			t.Fatalf("missing settings error = %v", store.Err())
+		}
+	})
+	t.Run("malformed JSON names the file", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "settings.json")
+		if err := os.WriteFile(path, []byte(`{"theme":`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		store := Open(path)
+		if store.Err() == nil || !strings.Contains(store.Err().Error(), path) {
+			t.Fatalf("malformed settings error = %v, want the path", store.Err())
+		}
+	})
+	t.Run("read failure names the file", func(t *testing.T) {
+		path := t.TempDir()
+		store := Open(path)
+		if store.Err() == nil || !strings.Contains(store.Err().Error(), path) {
+			t.Fatalf("unreadable settings error = %v, want the path", store.Err())
+		}
+	})
+}
+
+func TestReloadKeepsOldSettingsUntilTheFileIsFixed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	store := Open(path)
+	store.SetTheme("dark")
+	if err := os.WriteFile(path, []byte(`{"theme":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := store.Reload(); err == nil {
+		t.Fatal("reloading malformed settings succeeded")
+	}
+	if got := store.Data().Theme; got != "dark" {
+		t.Errorf("theme after failed reload = %q, want dark", got)
+	}
+	if store.Err() == nil {
+		t.Error("the reload failure was not retained for display")
+	}
+
+	if err := os.WriteFile(path, []byte(`{"theme":"light"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := store.Reload()
+	if err != nil {
+		t.Fatalf("reloading repaired settings: %v", err)
+	}
+	if data.Theme != "light" || store.Data().Theme != "light" {
+		t.Errorf("repaired theme = %q, stored theme = %q", data.Theme, store.Data().Theme)
+	}
+	if store.Err() != nil {
+		t.Errorf("successful reload left an error: %v", store.Err())
+	}
+}
 
 func TestHistoriesAreSeparateAndPersist(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")

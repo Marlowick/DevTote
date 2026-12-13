@@ -14,8 +14,6 @@ import (
 	"github.com/Marlowick/DevTote/internal/side"
 	"github.com/Marlowick/DevTote/internal/tool"
 	"github.com/Marlowick/DevTote/internal/tools/diff"
-	editorTool "github.com/Marlowick/DevTote/internal/tools/editor"
-	"github.com/Marlowick/DevTote/internal/tools/notes"
 	"github.com/Marlowick/DevTote/internal/workspace"
 )
 
@@ -75,32 +73,18 @@ func (a *App) textOfTab(title string) (string, bool) {
 		if plainTitle(tab.Title()) != plainTitle(title) {
 			continue
 		}
-		switch t := tab.(type) {
-		case *editorTool.Tab:
-			return t.Text(), true
-		case *notes.Notebook:
-			var b strings.Builder
-			for i, e := range t.Editors() {
-				if i > 0 {
-					b.WriteString("\n\n")
-				}
-				b.WriteString(e.Text())
-			}
-			return b.String(), true
-		case *diff.Tab:
-			// The comparison is not a document of its own.
-			return "", false
-		}
+		// A comparison is not a document of its own; any tab that is a
+		// document answers through the interface, so this needs no list of
+		// the tools that exist.
+		return workspace.DocumentOf(tab)
 	}
 	return "", false
 }
 
-// plainTitle returns a tab's title without the mark of its unsaved
-// changes: a side reads a tab by the name it keeps as it is edited, not by
-// the one that changes with every keystroke.
-func plainTitle(title string) string {
-	return strings.TrimSuffix(title, " •")
-}
+// plainTitle returns a tab's title as a side reads it. Titles no longer carry
+// a mark of unsaved changes — the tab bar draws a dot instead — so this is
+// the title itself, kept as one place in case a mark comes back.
+func plainTitle(title string) string { return title }
 
 // diffSeedText returns the text of the tab shown, which a new comparison
 // starts with on its A side. A comparison does not seed from another
@@ -132,7 +116,7 @@ func (a *App) compareWithTab(title string) {
 	current, currentOK := a.textOfTab(a.ws.Current().Title())
 	tab, err := a.ws.Open(diffTool)
 	if err != nil {
-		a.toast(l10n.Tf("diff.cannotOpen", map[string]any{"error": err.Error()}))
+		a.toastError(l10n.Tf("diff.cannotOpen", map[string]any{"error": err.Error()}))
 		return
 	}
 	d, ok := tab.(*diff.Tab)

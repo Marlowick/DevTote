@@ -1,0 +1,50 @@
+{
+  "name": "DevTote",
+  "slug": "devtote",
+  "identifier": "com.marlowick.devtote",
+  "version": "0.1.0",
+  "copyright": "Copyright © 2026 DevTote contributors",
+  "publisher": "DevTote contributors",
+  "license": "MIT",
+  "icon": "internal/app/assets/devtote-icon.png",
+  "main": "./cmd/devtote",
+  "out": "dist",
+  "fileAssociations": [
+    {
+      "ext": [
+        "txt",
+        "text",
+        "log"
+      ],
+      "name": "Text Document",
+      "role": "Editor"
+    },
+    {
+      "ext": [
+        "json"
+      ],
+      "name": "JSON Document",
+      "role": "Editor"
+    },
+    {
+      "ext": [
+        "md",
+        "markdown"
+      ],
+      "name": "Markdown Document",
+      "role": "Editor"
+    },
+    {
+      "ext": [
+        "toml",
+        "yaml",
+        "yml",
+        "csv",
+        "diff",
+        "patch"
+      ],
+      "name": "DevTote Document",
+      "role": "Editor"
+    }
+  ]
+}

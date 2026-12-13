@@ -3,8 +3,26 @@ package app
 import (
 	"log"
 
+	"github.com/egoist/mygo"
+
 	"github.com/Marlowick/DevTote/internal/tools/diff"
 )
+
+// watchOpenFiles opens the files the desktop asks the app to open: a
+// double-clicked document, or one dropped on the Dock icon. The app is told
+// through the system rather than the command line on macOS, where the
+// process may already be running.
+func (a *App) watchOpenFiles() {
+	if a.openFiles != nil {
+		return
+	}
+	a.openFiles = mygo.App.OnOpenFile(func(path string) {
+		if path == "" {
+			return
+		}
+		a.reload(func() { a.openPath(path) })
+	})
+}
 
 // openStartup shows what the program was asked for on its command line: a
 // diff to read, or files to open. It runs once the window is ready, as the
@@ -12,7 +30,7 @@ import (
 func (a *App) openStartup() {
 	cmd := a.opts.Startup
 	if cmd.Err != nil {
-		a.toast(cmd.Err.Error())
+		a.toastError(cmd.Err.Error())
 		return
 	}
 	for _, path := range cmd.Files {

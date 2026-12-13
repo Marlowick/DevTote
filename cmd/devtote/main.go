@@ -10,6 +10,8 @@
 package main
 
 import (
+	"fmt"
+	"io"
 	"log"
 	"os"
 
@@ -24,12 +26,28 @@ import (
 // the user-data directory use it.
 const appName = "DevTote"
 
+// version is what the About window shows, kept in step with the version in
+// mygo.json that names the bundle.
+const version = "0.1.0"
+
 func main() {
+	command := cli.Read(os.Args[1:], os.Stdin, version)
+	if command.Immediate {
+		code := writeImmediate(command, os.Stdout, os.Stderr)
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+
 	mygo.App.SetName(appName)
+	mygo.App.SetVersion(version)
+	app.SetVersion(version)
 	a := app.New(app.Options{
-		Title:  appName,
-		Width:  1080,
-		Height: 720,
+		Title:   appName,
+		AppName: appName,
+		Width:   1080,
+		Height:  720,
 		BarStyles: workspace.BarStyles{
 			ShowClose: true,
 		},
@@ -38,9 +56,23 @@ func main() {
 		FollowSystemTheme: true,
 		// What the program was asked for is read before the window: the
 		// diff on the input is there only until process start ends.
-		Startup: cli.Read(os.Args[1:], os.Stdin),
+		Startup: command,
 	})
 	if err := a.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func writeImmediate(command cli.Command, stdout, stderr io.Writer) int {
+	if command.Output != "" {
+		if _, err := fmt.Fprintln(stdout, command.Output); err != nil {
+			return 1
+		}
+	}
+	if command.Err != nil {
+		if _, err := fmt.Fprintf(stderr, "devtote: %v\n", command.Err); err != nil {
+			return 1
+		}
+	}
+	return command.ExitCode
 }

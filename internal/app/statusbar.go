@@ -9,9 +9,10 @@ import (
 	"github.com/Marlowick/DevTote/internal/workspace"
 )
 
-// statusBar builds the line along the bottom of the window: what the tab
-// shown is set to at the left, where the reader is in the middle, and what
-// it offers to do at the right.
+// statusBar builds the line along the bottom of the window. It keeps what
+// describes the document at the right, as an editor does — the zoom, where
+// the caret is, what the text is set to — and leaves the left for the window
+// the page belongs to.
 //
 // Every part comes from the tab, through workspace.Status: the bar knows no
 // mode of its own, so a new tool describes itself there without the bar
@@ -20,34 +21,71 @@ func (a *App) statusBar(c *ui.Context) {
 	theme := c.Theme()
 	items := a.statusItems()
 	ui.Row(c.Key("status")).Shrink(0).AlignItems(ui.Center).Padding(6, 16).
-		Gap(8).Background(uitheme.SurfaceLow(theme)).
+		Gap(10).Background(uitheme.SurfaceLow(theme)).
 		BorderWidth(1, 0, 0, 0).BorderColor(uitheme.Outline(theme)).Children(func() {
-		// Left: the choices, as the editor's mode.
+		ui.Box(c).Grow(1)
+		// The bar presses nothing. What the tab offers to do is in the tab
+		// bar, beside the tab it acts on; here a line left over from the
+		// first layout still drew every action, so a run of buttons sat in
+		// the corner that was meant to hold a fault and nothing else.
+		//
+		// The one action kept is the fault itself: a message to read, in the
+		// danger ink, where a person looks after a press that did nothing.
 		for _, it := range items {
-			if it.Kind == workspace.StatusChoice {
-				a.statusChoice(c, it)
+			if it.Kind == workspace.StatusAction && it.ID == statusIDDanger {
+				a.statusAction(c, it)
 			}
 		}
+		// The zoom, as an editor puts it: two buttons and the size between
+		// them, so that a window of small type is one press from readable.
+		a.zoomControl(c, theme)
 		if len(items) > 0 {
 			ui.Box(c).Shrink(0).Width(1).Height(14).Background(theme.Border)
 		}
-
-		// Middle: the tab's position, and what it is.
+		// What describes the text, then what it is set to: the mode is the
+		// last thing on the right, where an editor keeps its language picker.
 		for _, it := range items {
 			if it.Kind == workspace.StatusText {
 				ui.Text(c, it.Label).FontSize(uitheme.TextSmall).TextColor(theme.TextMuted)
 			}
 		}
-		ui.Box(c).Grow(1)
-
-		// Right: what the tab offers, then the window's own tab count.
 		for _, it := range items {
-			if it.Kind == workspace.StatusAction {
-				a.statusAction(c, it)
+			if it.Kind == workspace.StatusChoice {
+				a.statusChoice(c, it)
 			}
 		}
-		ui.Text(c, l10n.Tf("app.tabPosition", map[string]any{"current": a.ws.Active() + 1, "total": a.ws.Len()})).
-			FontSize(uitheme.TextSmall).TextColor(theme.TextMuted)
+	})
+}
+
+// zoomControl builds the two zoom buttons and the size they set, between
+// them as an editor does: − narrows, + enlarges, and the text says by how
+// much. The keys are the app's own, bound with the window's shortcuts.
+func (a *App) zoomControl(c *ui.Context, theme *ui.Theme) {
+	ui.Row(c.Key("zoom")).Shrink(0).Gap(2).AlignItems(ui.Center).Children(func() {
+		out := ui.Box(c.Key("zoom-out")).Size(20, 20).Center().Radius(uitheme.RadiusSmall).
+			Focusable().Role(ui.RoleButton).Label(l10n.T("status.zoomOut")).
+			Tooltip(l10n.T("status.zoomOut"))
+		out.TextColor(theme.TextMuted)
+		out.Children(func() { ui.Text(c, "−").FontSize(uitheme.TextSmall) })
+		if out.Hovered() {
+			out.Background(theme.SurfaceHover).TextColor(theme.Text)
+		}
+		if out.Clicked() {
+			a.zoomBy(-1)
+		}
+		ui.Textf(c, "%d%%", int(a.zoom()*100+0.5)).FontSize(uitheme.TextSmall).
+			TextColor(theme.TextMuted)
+		in := ui.Box(c.Key("zoom-in")).Size(20, 20).Center().Radius(uitheme.RadiusSmall).
+			Focusable().Role(ui.RoleButton).Label(l10n.T("status.zoomIn")).
+			Tooltip(l10n.T("status.zoomIn"))
+		in.TextColor(theme.TextMuted)
+		in.Children(func() { ui.Text(c, "+").FontSize(uitheme.TextSmall) })
+		if in.Hovered() {
+			in.Background(theme.SurfaceHover).TextColor(theme.Text)
+		}
+		if in.Clicked() {
+			a.zoomBy(1)
+		}
 	})
 }
 
@@ -58,6 +96,21 @@ func (a *App) statusItems() []workspace.StatusItem {
 	}
 	return nil
 }
+
+// textWidth estimates the width a line of status text takes, in DIPs: the
+// glyphs of a message are not known to the layout until it draws them, and a
+// box left to itself is as wide as nothing.
+func textWidth(s string) float32 {
+	runes := 0
+	for range s {
+		runes++
+	}
+	return min(float32(runes)*7+24, 380)
+}
+
+// statusIDDanger marks the action that reports a fault, which the bar draws
+// as a line of warning text rather than as a button.
+const statusIDDanger = "format-error"
 
 func statusItemKey(it workspace.StatusItem) string {
 	if it.ID != "" {
@@ -143,8 +196,27 @@ func (a *App) statusAction(c *ui.Context, it workspace.StatusItem) {
 	// The glyph alone says nothing to a screen reader, and little to a
 	// pointer that pauses on it: the item's own label names it, and its
 	// detail is the tip that shows on hover, as a toolbar button's does.
-	b := ui.Box(c.Key("status-action-"+statusItemKey(it))).Shrink(0).Padding(4, 10).
+	b := ui.Box(c.Key("status-action-"+statusItemKey(it))).Shrink(0).Size(28, 28).Center().
 		Radius(uitheme.RadiusSmall).Focusable().Role(ui.RoleButton).Label(it.Label)
+	if it.ID == statusIDDanger {
+		// An action that reports a fault wears the danger ink and the room
+		// of a line of text: it is a message to read, not a button to find.
+		b.Width(textWidth(it.Label)).Height(20).Padding(0, 8)
+		b.TextColor(theme.Danger)
+		// The line is a summary: the message a decoder writes is longer
+		// than any bar holds, and it is cut where it is drawn. Resting on
+		// it shows the whole of it, as resting on a clipped cell does.
+		if it.Detail != "" {
+			b.Tooltip(it.Detail)
+		}
+		b.Children(func() {
+			ui.Text(c, it.Label).FontSize(uitheme.TextSmall).SingleLine().TextColor(theme.Danger)
+		})
+		if it.Run != nil && b.Clicked() {
+			it.Run()
+		}
+		return
+	}
 	if it.Detail != "" {
 		b.Tooltip(it.Detail)
 	}
@@ -156,7 +228,7 @@ func (a *App) statusAction(c *ui.Context, it workspace.StatusItem) {
 		if it.Icon != nil {
 			// A drawing in place of the text: a glyph set in the bar's font
 			// is as wide as the font makes it, and as tall as a line.
-			icon := ui.Icon(c, it.Icon).Size(13, 13)
+			icon := ui.Icon(c, it.Icon).Size(15, 15)
 			if it.Disabled {
 				icon.TextColor(theme.TextMuted)
 			}

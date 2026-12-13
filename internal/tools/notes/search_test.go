@@ -1,6 +1,7 @@
 package notes
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -202,5 +203,28 @@ func TestFrontMatterTagsAndBody(t *testing.T) {
 				t.Errorf("body = %q, want %q", got, tt.body)
 			}
 		})
+	}
+}
+
+func TestSearchFindsHanziByPinyin(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "notes.md"), []byte("# 笔记指南\n\n这是一篇关于笔记的文章。\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "other.md"), []byte("# Other\n\nnothing here.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ix, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"biji", "bj", "biji zhinan", "笔记"} {
+		matches := ix.Search(query)
+		if len(matches) != 1 || matches[0].Title != "笔记指南" {
+			t.Errorf("%q found %d notes, want the Hanzi one", query, len(matches))
+		}
+	}
+	if got := ix.Search("nothing here"); len(got) != 1 || got[0].Title != "Other" {
+		t.Errorf("an English search stopped working: %d notes", len(got))
 	}
 }

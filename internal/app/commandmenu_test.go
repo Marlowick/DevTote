@@ -68,3 +68,24 @@ func TestCommandMenuQueryResetsSelection(t *testing.T) {
 		t.Fatalf("query reset selected=%d scroll=%v", m.selected, m.scroll.Y)
 	}
 }
+
+func TestRankedCommandsFindHanziByPinyin(t *testing.T) {
+	items := []command.Item{
+		{ID: "notes", Title: "笔记: 搜索笔记", Keywords: "notes 笔记"},
+		{ID: "tool", Title: "工具: jq", Keywords: "jq 工具"},
+		{ID: "plain", Title: "文件: 新建文本", Keywords: "file 文件"},
+	}
+	for _, test := range []struct{ query, want string }{
+		{"biji", "notes"},
+		{"bj", "notes"},
+		{"sousuo", "notes"},
+		{"gongju", "tool"},
+		{"xinjian", "plain"},
+		{"文本", "plain"},
+	} {
+		got := rankedCommands(items, test.query)
+		if len(got) == 0 || got[0].ID != test.want {
+			t.Errorf("%q ranked %v, want %q first", test.query, got, test.want)
+		}
+	}
+}

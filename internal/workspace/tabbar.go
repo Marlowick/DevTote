@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Marlowick/DevTote/internal/l10n"
+	"github.com/Marlowick/DevTote/internal/ui/icons"
 	"github.com/Marlowick/DevTote/internal/ui/theme"
 )
 
@@ -21,6 +22,27 @@ type BarStyles struct {
 	// MaxTitleWidth caps a tab's title before it is cut short, 160 DIPs
 	// when 0.
 	MaxTitleWidth float32
+	// Icon returns the mark a tab wears, by its kind and the name it was
+	// made with; nil leaves the tab with its title alone. The app supplies
+	// it, so that the bar knows no tool of its own.
+	Icon func(tab Tab) *ui.SVG
+	// Actions are the tab shown's shortcuts, drawn at the right of the bar
+	// as an editor draws its own: the preview, the JSON rewrite, jq. They
+	// come from the tab, which describes what it offers, and the bar draws
+	// them with Action.
+	//
+	// The region they live in has a fixed width — MaxActions of them — so
+	// that a long title or another tab does not move the row; what does not
+	// fit is behind a "…" that opens it in a menu.
+	Actions []StatusItem
+	// Action draws one action of Actions, and More the "…" that opens the
+	// ones that did not fit: the app supplies both, so that the bar keeps no
+	// drawing of the app's controls.
+	Action func(c *ui.Context, it StatusItem)
+	More   func(c *ui.Context, rest []StatusItem)
+	// MaxActions is how many actions the bar shows before it folds the rest
+	// into a menu, 3 when 0.
+	MaxActions int
 }
 
 func (s BarStyles) closeGlyph() string {
@@ -35,6 +57,30 @@ func (s BarStyles) newLabel() string {
 		return l10n.T("command.newTab.title")
 	}
 	return s.NewLabel
+}
+
+// statusActionSize is the width of one action button and the gap beside it:
+// the actions region's width is a multiple of it.
+const statusActionSize float32 = 32
+
+// actionsOf returns the actions of its list, leaving out anything that is not
+// one.
+func actionsOf(items []StatusItem) []StatusItem {
+	out := make([]StatusItem, 0, len(items))
+	for _, it := range items {
+		if it.Kind == StatusAction {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// maxActions returns how many actions the bar shows at the right.
+func (s BarStyles) maxActions() int {
+	if s.MaxActions <= 0 {
+		return 3
+	}
+	return s.MaxActions
 }
 
 func (s BarStyles) maxTitleWidth() float32 {
@@ -100,6 +146,10 @@ func (s *BarState) Reset() { s.over = -1 }
 // while the bar has the keyboard focus, and reports closes, moves and
 // context menus. It changes no tab and closes none.
 //
+// The tabs and the button that opens the next one sit together at the left;
+// the tab shown's own shortcuts, if it has any, close the row at the right,
+// where an editor keeps the views of its document.
+//
 // The bar builds every frame, before the active tab's page, with the same
 // state s. Tabs are reordered by dragging one onto another, which needs no
 // state of the bar's own: ui.Drop reports the tab dropped.
@@ -114,26 +164,60 @@ func Bar(c *ui.Context, w *Workspace, s *BarState, styles BarStyles) BarInput {
 	}
 	t := c.Theme()
 
-	row := ui.Row(c.Key("tabbar")).Shrink(0).Height(40).AlignItems(ui.Center).Gap(4).
-		Padding(6, 8).Background(theme.SurfaceLow(t)).
-		BorderWidth(0, 0, 1, 0).BorderColor(theme.Outline(t))
+	// The bar is the top of the page, not a band above it: the chosen tab
+	// keeps the page's own colour, and the bar leaves no rule or gap under
+	// it, so that the tab and the content it shows read as one piece.
+	row := ui.Row(c.Key("tabbar")).Shrink(0).Height(36).AlignItems(ui.End).
+		Padding(4, 8, 0, 8).Background(theme.TabStrip(t))
 	row.Children(func() {
-		idx := w.Active()
-		tabs := ui.TabsBase(c.Key("tabs"), &idx, w.Len())
-		tabs.List.Gap(4).Children(func() {
-			for i, tab := range w.Tabs() {
-				tabItem(c, tabs, w, s, i, tab, styles, &in)
+		// The tabs scroll sideways when they do not fit, as a code editor's
+		// do, and the button that opens another stays at their end rather
+		// than being scrolled away with them.
+		ui.ScrollHorizontal(c.Key("tabs-scroll")).Grow(1).MinWidth(0).Height(36).
+			AlignItems(ui.End).Children(func() {
+			ui.Row(c.Key("tabs-row")).Shrink(0).Height(36).AlignItems(ui.End).Gap(2).Children(func() {
+				idx := w.Active()
+				tabs := ui.TabsBase(c.Key("tabs"), &idx, w.Len())
+				tabs.List.Gap(4).Children(func() {
+					for i, tab := range w.Tabs() {
+						tabItem(c, tabs, w, s, i, tab, styles, &in)
+					}
+				})
+				// The keys choose through the list; a click on a tab already
+				// chosen arrives through the tab itself.
+				if tabs.List.Changed() || in.Choose {
+					w.SetActive(idx)
+				}
+				if !in.Close {
+					newTabButton(c, styles, &in)
+				}
+			})
+		})
+		// The tab shown's shortcuts close the row at the right, in a region
+		// of a fixed width: three of them fit, and the rest wait behind "…",
+		// so that the row does not move as tabs come and go.
+		//
+		// The region is always there, whether the tab has one action or none,
+		// and its buttons are pushed to its right edge: a tab with two
+		// actions and a tab with three then line up at the window's edge
+		// instead of the shorter row ending in mid-air.
+		actions := actionsOf(styles.Actions)
+		limit := styles.maxActions()
+		width := float32(limit+1) * statusActionSize
+		ui.Row(c.Key("tab-actions")).Shrink(0).Height(36).Gap(2).
+			AlignItems(ui.Center).Justify(ui.End).Padding(0, 4).Width(width).Children(func() {
+			shown, more := actions, []StatusItem(nil)
+			if len(shown) > limit {
+				more = shown[limit:]
+				shown = shown[:limit]
+			}
+			for _, it := range shown {
+				styles.Action(c, it)
+			}
+			if len(more) > 0 && styles.More != nil {
+				styles.More(c, more)
 			}
 		})
-		// The keys choose through the list; a click on a tab already
-		// chosen arrives through the tab itself.
-		if tabs.List.Changed() || in.Choose {
-			w.SetActive(idx)
-		}
-		ui.Box(c).Grow(1)
-		if !in.Close {
-			newTabButton(c, styles, &in)
-		}
 	})
 	if in.Any() {
 		s.pending = in
@@ -147,19 +231,30 @@ func (s *BarState) Last() BarInput { return s.pending }
 
 // tabItem builds tab i: its title, the mark of its unsaved changes, its
 // close button, and the value it drags.
+//
+// The chosen tab is raised off the bar: the page's own canvas, a rule round
+// it, and a heavier title, so that it reads as the one the content below
+// belongs to even at a glance. The others sit lower on the bar's surface,
+// muted, and joined to each other.
 func tabItem(c *ui.Context, tabs ui.TabsParts, w *Workspace, s *BarState, i int, tab Tab, styles BarStyles, in *BarInput) {
 	t := c.Theme()
 	on := i == w.Active()
 
-	item := tabs.Tab(i).Shrink(0).Height(32).Gap(8).AlignItems(ui.Center).
-		Padding(0, 12).Radius(0)
-	item.Focusable().Role(ui.RoleTab).Label(tab.Title()).Drag(tab.ID()).Selected(on)
+	item := tabs.Tab(i).Shrink(0).Gap(8).AlignItems(ui.Center).Padding(0, 12)
 	if on {
-		// GitHub marks the chosen tab with the page's canvas and an accent
-		// rule at its foot, rather than a filled pill.
-		item.Background(t.Background).
+		// The tab shown is a card of the page's canvas standing out of the
+		// darker strip, with the accent rule at its foot: the rule is what
+		// the eye finds first, and the canvas is what joins it to the
+		// content below.
+		item.Height(34).Background(t.Background).
 			BorderWidth(0, 0, 2, 0).BorderColor(t.Accent)
+	} else {
+		item.Height(30).Background(theme.TabStrip(t)).Margin(0, 0, 2, 0)
 	}
+	// AccessSelected says to assistive technology that this is the tab shown;
+	// Selected would paint it in the accent colour, which is the filled pill
+	// the bar does not want — the join to the page is the whole point.
+	item.Focusable().Role(ui.RoleTab).Label(tab.Title()).Drag(tab.ID()).AccessSelected(on)
 	if i == s.over && !item.Dragging() {
 		item.Border(1, t.Accent)
 	}
@@ -171,21 +266,31 @@ func tabItem(c *ui.Context, tabs ui.TabsParts, w *Workspace, s *BarState, i int,
 	if title == "" {
 		title = l10n.T("workspace.untitled")
 	}
-	dirty := false
-	if saver, ok := tab.(Saver); ok {
-		dirty = saver.Dirty()
-	}
 
 	var closeClicked bool
 	item.Children(func() {
-		text := ui.Text(c, singleLine(title)).FontSize(theme.TextSmall).SingleLine().MaxWidth(styles.maxTitleWidth())
+		// A mark before the title, as every editor of the desktop gives a
+		// tab: it says which kind of thing the tab is before its name is read.
+		if styles.Icon != nil {
+			if mark := styles.Icon(tab); mark != nil {
+				ui.Icon(c, mark).Size(14, 14).Shrink(0).TextColor(map[bool]ui.Color{
+					true: t.Text, false: t.TextMuted,
+				}[on])
+			}
+		}
+		text := ui.Text(c, singleLine(title)).FontSize(theme.ControlFontSize).SingleLine().MaxWidth(styles.maxTitleWidth())
 		if on {
-			text.FontWeight(600).TextColor(t.Text)
+			// The title of the tab shown is the same ink as the text below
+			// it, and heavier: a muted title on the page's canvas would read
+			// as another inactive tab.
+			text.FontWeight(700).TextColor(t.Text)
 		} else {
 			text.TextColor(t.TextMuted)
 		}
-		if dirty {
-			ui.Box(c.Key("dirty")).Size(5, 5).Radius(3).Background(t.Accent)
+		// A dot for unsaved changes, as every editor of the desktop draws
+		// one: the title keeps the name the document has.
+		if saver, ok := tab.(Saver); ok && saver.Dirty() {
+			ui.Icon(c, icons.Dirty).Size(7, 7).Shrink(0).TextColor(t.Accent)
 		}
 		if styles.ShowClose {
 			closeClicked = closeButton(c, styles, tab, i, in, on)
@@ -207,7 +312,7 @@ func tabItem(c *ui.Context, tabs ui.TabsParts, w *Workspace, s *BarState, i int,
 		}
 	}
 
-	if item.Hovered() && !on {
+	if !on && item.Hovered() {
 		item.Background(t.SurfaceHover)
 	}
 	if item.Clicked() {
@@ -244,13 +349,17 @@ func closeButton(c *ui.Context, styles BarStyles, tab Tab, i int, in *BarInput, 
 // newTabButton builds the trailing button that asks for a tab.
 func newTabButton(c *ui.Context, styles BarStyles, in *BarInput) {
 	t := c.Theme()
+	// The box centers its child, and the glyph is set as a line of the
+	// bar's own height: a title-size "+" in a 28-DIP box sits on the
+	// baseline the font gives it, which is what put it below the middle.
 	b := ui.Box(c.Key("newtab")).Size(28, 28).Center().Radius(theme.RadiusSmall).
 		Focusable().Role(ui.RoleButton).Label(styles.newLabel())
 	b.TextColor(t.TextMuted)
-	b.Children(func() { ui.Text(c, "+").FontSize(theme.TextTitle) })
+	b.Children(func() {
+		ui.Text(c, "+").FontSize(theme.ControlFontSize).FontWeight(500)
+	})
 	if b.Hovered() {
-		b.Background(t.SurfaceHover)
-		b.TextColor(t.Text)
+		b.Background(t.SurfaceHover).TextColor(t.Text)
 	}
 	if b.Clicked() {
 		in.NewTab = true

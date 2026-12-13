@@ -46,6 +46,9 @@ type Notebook struct {
 	// indexFn finds the notes of the folder, for the links between them;
 	// nil until the app gives it one.
 	indexFn func() *Index
+	// builtinImage returns a picture the program carries, by its relative
+	// path, which a guide links to.
+	builtinImage func(string) ([]byte, bool)
 
 	// revealAt is the card to bring to the top of the notebook once the
 	// frame that builds it has, -1 for none.
@@ -217,6 +220,17 @@ func (n *Notebook) Editors() []*Editor {
 // Has reports whether the note at path is already in the notebook.
 func (n *Notebook) Has(path string) bool { return n.index(path) >= 0 }
 
+// SetBuiltinImage gives the notebook's cards the pictures the program
+// carries, so that a guide it shows reads its mark without a file beside it.
+func (n *Notebook) SetBuiltinImage(fn func(string) ([]byte, bool)) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.builtinImage = fn
+	for _, e := range n.editors {
+		e.SetBuiltinImage(fn)
+	}
+}
+
 // Append adds note at the end of the notebook and reports its index. A note
 // already there is not added again: Append reports where it is, so that
 // choosing it twice brings it into view instead of duplicating it.
@@ -234,10 +248,44 @@ func (n *Notebook) Append(note Note) (index int, added bool) {
 	return i, true
 }
 
+// AppendNotes appends notes that come from the program rather than the
+// folder — the guides — without revealing each one: they are shown in the
+// order given, and the notebook scrolls nowhere.
+func (n *Notebook) AppendNotes(notes []Note) {
+	if len(notes) == 0 {
+		return
+	}
+	n.mu.Lock()
+	for _, note := range notes {
+		if n.indexLocked(note.Path) >= 0 {
+			continue
+		}
+		n.editors = append(n.editors, newCardEditor(n, note))
+	}
+	last := len(n.editors) - 1
+	n.mu.Unlock()
+	if last >= 0 {
+		n.reveal(last)
+	}
+}
+
+// indexLocked returns the place of the note at path, with mu held.
+func (n *Notebook) indexLocked(path string) int {
+	for i, e := range n.editors {
+		if e.Path() == path {
+			return i
+		}
+	}
+	return -1
+}
+
 // newCardEditor makes the editor of a card, wired to the notebook.
 func newCardEditor(n *Notebook, note Note) *Editor {
 	e := NewEditor(note, n.bindings)
 	e.SetAttachmentRoot(n.notesDir)
+	if n.builtinImage != nil {
+		e.SetBuiltinImage(n.builtinImage)
+	}
 	e.SetMeta(func(c *ui.Context) { n.metaView(c, e) })
 	e.SetDelete(func() { n.deleteEditor(e) })
 	e.onNote = n.followNote

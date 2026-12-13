@@ -269,9 +269,79 @@ selection, and on the current editor otherwise. The panel heading names that
 input source. A tool that writes back, such as the URL editor, replaces the
 captured selection rather than the whole document.
 
+## Commands, capabilities, and work continuity
+
+The palette lists every command, file and tab commands included, sorted after
+the tools: a keyboard-first app that hides Open or Save Tab behind a chord
+makes them discoverable only by memory. One command ID runs one behavior;
+`tab.new`, Cmd+T, the palette row and the menu all open a plain editor.
+
+Language modes declare capabilities (`text`, `json`, `structured`,
+`markdown`, `preview`, `diagrams`, `calculation`) and tools declare what they
+need, so a new mode takes the tools that fit it without a switch being taught
+about it. A sheet of calculation is text but not a document, so tools opt out
+of it.
+
+Three things keep work from being lost:
+
+- **Workspace restore** (`workspace.json`): the files that were open, their
+  modes and the active tab. Paths are stored, never text; a file that has
+  gone is skipped.
+- **Drafts** (`drafts/`): the unsaved text of an open editor is written when
+  the window closes, owner-readable, bounded to 1 MiB a document, and laid
+  back over the file on the next run as a dirty tab. Saving drops it.
+- **Outside changes**: a tab remembers the size and modification time of its
+  file as it last read or wrote it, and a check compares them; a change made
+  elsewhere asks whether to reload from disk, keep this version, or compare.
+
+Tool results carry one row — Copy, Save as…, Replace input — where the last
+is offered only by a tool that writes back. A write-back into a captured
+selection checks the buffer version first: unchanged replaces in place, a
+still-unique occurrence replaces there and says where, and an ambiguous one is
+refused with the answer left in the panel to copy.
+
+The optional programs are listed in **Help → Optional programs**, which probes
+each and shows the install command when one is missing.
+
+## Document types
+
+`mygo.json` declares `fileAssociations`, which the bundle turns into
+`CFBundleDocumentTypes`: without it macOS offers the app for no document at
+all, and a double-clicked `.json` or `.md` cannot open. Files the system hands
+the app arrive through `mygo.App.OnOpenFile` rather than argv, so a running
+window opens them too; `watchOpenFiles` registers that once and drops it when
+the window closes. A file dropped on the window is taken by the window
+(`Window.OnFileDrop`), not by an element: the elements that would take it ask
+for the pointer every frame, and an overlay drawn to say "drop here" changes
+which of them is under the pointer — which flickers, and can swallow the drop. The command line stays the other way in (`openPath`), and
+both go through the same tab.
+
+## Menu bar
+
+`installMenu` builds the menu in the platform's order — the application menu,
+File, Edit, View, Notes, Window, Help — each from its own builder
+(`appMenu`, `fileMenu`, `editMenu`, `viewMenu`, `notesMenu`, `helpMenu`). The
+application menu takes the app's own name and carries About, Settings and the
+platform roles; File makes, opens and writes documents; View holds what shows
+of the work plus appearance, language and font; Notes is a menu rather than a
+submenu of File; Help holds the guide, the shortcuts, the optional programs
+and the settings file. Every entry reuses a stable command ID, so the menu,
+the palette and the shortcuts stay one behavior. About opens its own window
+(`about.go`) with the name, version, license and framework, since a bare role
+panel says nothing about the app.
+
+## Settings page
+
+`internal/app/settingspage.go` is a tab of the shell's own: the workspace
+registry gets it from `App.settingsPageFactory`, so it opens, restores and
+closes like any other tab. It groups the choices — appearance, interface font,
+notes folder, optional programs, and the settings file — and writes each
+through the same store calls the menus use, so a page change and a menu change
+cannot disagree.
+
 ## Notes folder and help
 
-`settings.Settings.NotesDir` is the persisted notes source. **File → Notes →
+`settings.Settings.NotesDir` is the persisted notes source. **Notes →
 Choose notes folder…** opens a native directory picker and writes the chosen
 path to `settings.json`; an empty value uses Documents/Notes. Relative paths
 are resolved beside the settings file. Switching folders reindexes and resets

@@ -8,6 +8,8 @@ package editor
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -164,6 +166,9 @@ type Tab struct {
 	// modeChosen records that the reader picked the mode by hand, which
 	// opening a file does not override.
 	modeChosen bool
+	// disk is the file as the tab last read or wrote it, which tells a
+	// change made elsewhere from the tab's own save.
+	disk externalChange
 
 	// sheet is the Calc evaluation of the text, nil in other modes.
 	sheet *calc.Sheet
@@ -183,6 +188,12 @@ type Tab struct {
 	// formatErr is what formatting last failed with, shown in the status
 	// bar until the text changes.
 	formatErr error
+	// diags is where the text stops being JSON, underlined in the editor,
+	// with diagText and diagVersion the text they were made from, so that a
+	// frame that changed nothing checks nothing.
+	diags       []uieditor.Diagnostic
+	diagText    string
+	diagVersion uint64
 
 	// split shows the Markdown source and its rendering side by side, with
 	// splitShare the part of the tab the source takes. previewScroll and
@@ -203,6 +214,20 @@ type Tab struct {
 	// built, so the capture-phase observer keeps the selection from just
 	// before that press; a later panel command uses it.
 	menuInput panelInput
+	// writeBackRefused says the last write-back could not find its range,
+	// and writeBackMoved says it found it somewhere else; both are cleared
+	// by the panel, which says so beside its answer.
+	writeBackRefused bool
+	writeBackMoved   bool
+	// notice runs a message on the UI thread once a write-back happened
+	// somewhere the person did not expect. The app sets it.
+	notice func(string)
+	// saveDialog asks where a tool's answer goes, and after runs work on the
+	// UI thread once a dialog answered elsewhere. The app sets both.
+	saveDialog func(title, name string) (string, error)
+	after      func(func())
+	// copiedKey names the result last copied, which says so for a moment.
+	copiedKey string
 
 	// diagrams are the pictures the note's fenced blocks drew, by their
 	// source: kept for as long as the tab, so that reading the note again
@@ -307,14 +332,12 @@ func itoa(i int) string {
 func (t *Tab) ID() workspace.TabID { return t.id }
 
 // Title implements workspace.Tab: the file's name, or the name the tab was
-// made with, marked when it has unsaved changes.
-func (t *Tab) Title() string {
-	title := t.name
-	if t.Dirty() {
-		title += " •"
-	}
-	return title
-}
+// made with. Unsaved changes are the tab bar's dot, not part of the name: a
+// title ending in a mark is the same name to every reader that compares one.
+func (t *Tab) Title() string { return t.name }
+
+// Dirty implements workspace.Saver, which the tab bar draws its dot from.
+func (t *Tab) IsDirty() bool { return t.Dirty() }
 
 // Kind implements workspace.Tab.
 func (t *Tab) Kind() workspace.Kind { return workspace.KindEditor }
@@ -376,6 +399,18 @@ func (t *Tab) Close() error {
 	return nil
 }
 
+// SetNotice gives the tab the way to say something about a write-back,
+// which the app shows over the window.
+func (t *Tab) SetNotice(fn func(string)) { t.notice = fn }
+
+// toast says msg when the tab has a way to; a tab in a test keeps it to a
+// flag only.
+func (t *Tab) toast(msg string) {
+	if t.notice != nil {
+		t.notice(msg)
+	}
+}
+
 // dispatch applies a background result only while the tab is alive. The
 // reload callback itself may run later, so the check is repeated inside it.
 func (t *Tab) dispatch(fn func()) {
@@ -398,6 +433,7 @@ func (t *Tab) dispatch(fn func()) {
 // reader looks for them, rather than in a bar of the tab's own.
 func (t *Tab) View(c *ui.Context) {
 	t.applyTheme(c.Theme())
+	t.diagnoseJSON()
 	t.advanceJQ()
 	switch {
 	case t.panel != panelNone:
@@ -552,66 +588,15 @@ func (t *Tab) StatusItems() []workspace.StatusItem {
 		Label: l10n.Tf("editor.lines", map[string]any{"count": t.state.Buffer.LineCount()}),
 	})
 
-	// The escapes are offered for text that arrives escaped and is to be
-	// read: a string copied from a log, from a message on the wire, which
-	// is shown as its escapes until they are turned into what they name.
-	if t.mode != JSON {
-		// The text says which way it needs: a backslash written before an
-		// n is an escape to be read, and a line break is one to be
-		// written.
-		switch {
-		case strings.Contains(t.buf.String(), `\n`):
-			items = append(items, workspace.StatusItem{
-				ID:     "unescape",
-				Kind:   workspace.StatusAction,
-				Label:  l10n.T("editor.unescape"),
-				Detail: l10n.T("editor.unescapeHint"),
-				Run:    t.Unescape,
-			})
-		case strings.Contains(t.buf.String(), "\n"):
-			items = append(items, workspace.StatusItem{
-				ID:     "escape",
-				Kind:   workspace.StatusAction,
-				Label:  l10n.T("editor.escape"),
-				Detail: l10n.T("editor.escapeHint"),
-				Run:    t.Escape,
-			})
-		}
-	}
-
-	switch t.mode {
-	case JSON:
-		items = append(items,
-			workspace.StatusItem{
-				ID:     "format",
-				Kind:   workspace.StatusAction,
-				Label:  l10n.T("editor.format"),
-				Icon:   formatIcon,
-				Detail: l10n.T("editor.formatHint"),
-				Run:    func() { t.RunAction("format") },
-			},
-			workspace.StatusItem{
-				ID:     "minify",
-				Kind:   workspace.StatusAction,
-				Label:  l10n.T("editor.minify"),
-				Icon:   minifyIcon,
-				Detail: l10n.T("editor.minifyHint"),
-				Run:    func() { t.RunAction("minify") },
-			},
-			// jq stays in the bar: it is the tool a JSON document is read
-			// through, and the one opened again and again. The others are
-			// in the palette, where a person looks for a tool by what it
-			// does.
-			workspace.StatusItem{
-				ID:     "jq",
-				Kind:   workspace.StatusAction,
-				Label:  "jq",
-				Detail: panelDetail(panelJQ),
-				Active: t.panel == panelJQ,
-				Run:    t.ToggleJQ,
-			},
-		)
-	case Markdown:
+	// The bar offers only what a JSON document is read through: the two
+	// rewrites and jq. Everything else — previews, escapes, the regex panel —
+	// lives in the command palette and the context menu, so that the corner
+	// stays quiet in other modes.
+	//
+	// Markdown keeps its two views there: the rendered note and the source
+	// beside it are what a person switches between while writing, and a
+	// command hidden behind a chord is a view they never find.
+	if t.mode == Markdown {
 		items = append(items,
 			workspace.StatusItem{
 				ID:     "preview",
@@ -630,30 +615,69 @@ func (t *Tab) StatusItems() []workspace.StatusItem {
 				Detail: l10n.T("editor.splitHint"),
 				Active: t.split,
 				Run:    func() { t.RunAction("split") },
-			})
-	case Calc:
-		items = append(items, workspace.StatusItem{
-			Kind:  workspace.StatusText,
-			Label: l10n.T("editor.calcHint"),
-		})
+			},
+		)
 	}
-	if t.mode != Calc {
-		items = append(items, workspace.StatusItem{
-			ID:     "regex",
-			Kind:   workspace.StatusAction,
-			Label:  l10n.T("panel.regex.title"),
-			Detail: l10n.T("panel.regex.detail"),
-			Active: t.panel == panelRegex,
-			Run:    func() { t.togglePanel(panelRegex) },
-		})
+	if t.mode == JSON {
+		items = append(items,
+			workspace.StatusItem{
+				ID:     "format",
+				Kind:   workspace.StatusAction,
+				Label:  l10n.T("editor.format"),
+				Icon:   formatIcon,
+				Detail: l10n.T("editor.formatHint"),
+				Run:    func() { t.RunAction("format") },
+			},
+			workspace.StatusItem{
+				ID:     "minify",
+				Kind:   workspace.StatusAction,
+				Label:  l10n.T("editor.minify"),
+				Icon:   minifyIcon,
+				Detail: l10n.T("editor.minifyHint"),
+				Run:    func() { t.RunAction("minify") },
+			},
+			workspace.StatusItem{
+				ID:     "jq",
+				Kind:   workspace.StatusAction,
+				Label:  "jq",
+				Detail: panelDetail(panelJQ),
+				Active: t.panel == panelJQ,
+				Run:    t.ToggleJQ,
+			},
+		)
 	}
 	if t.formatErr != nil {
+		// The complaint is an action of its own, in the danger ink: a line
+		// of muted text among the counts is a line nobody reads.
 		items = append(items, workspace.StatusItem{
-			Kind:  workspace.StatusText,
-			Label: l10n.Tf("editor.invalidJSON", map[string]any{"error": firstLine(t.formatErr.Error())}),
+			ID:     "format-error",
+			Kind:   workspace.StatusAction,
+			Label:  l10n.Tf("editor.invalidJSON", map[string]any{"error": firstLine(t.formatErr.Error())}),
+			Detail: t.formatErr.Error(),
+			Run: func() {
+				// A press goes to the line it names, which is where the
+				// fix is.
+				t.showFormatErrorLine()
+			},
 		})
 	}
 	return items
+}
+
+// showFormatErrorLine puts the caret on the line a failed rewrite names: the
+// message carries the offset of the byte JSON stopped at, and that line is
+// what the person has to look at.
+func (t *Tab) showFormatErrorLine() {
+	var se *json.SyntaxError
+	if !errors.As(t.formatErr, &se) || se.Offset <= 0 {
+		return
+	}
+	offset := int(se.Offset) - 1
+	if offset > t.buf.Len() {
+		offset = t.buf.Len()
+	}
+	line := t.buf.Pos(offset).Line
+	t.state.GoTo(uieditor.Pos{Line: line})
 }
 
 // firstLine returns the first line of s, which is what a bar has room for.
@@ -663,3 +687,7 @@ func firstLine(s string) string {
 	}
 	return s
 }
+
+// Diagnostics returns where the text stops being JSON, for the app to read
+// from a test: it is the editor's own list, shown under the text.
+func (t *Tab) Diagnostics() []uieditor.Diagnostic { return t.state.Diagnostics() }

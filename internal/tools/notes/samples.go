@@ -2,12 +2,11 @@ package notes
 
 import (
 	"embed"
-	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 
-	"github.com/Marlowick/DevTote/internal/core/fileio"
-	"github.com/Marlowick/DevTote/internal/l10n"
+	"github.com/egoist/mygo/i18n"
 )
 
 // Sample is one built-in note. File names and note: links stay stable;
@@ -26,30 +25,16 @@ type Asset struct {
 // samplesFS holds the tutorials as ordinary Markdown files and the mark
 // they show, so the prose can be edited without escaping it into Go source.
 //
-//go:embed samples/*.md samples/assets/*
+//go:embed samples/*.md samples/zh-Hans/*.md samples/assets/*
 var samplesFS embed.FS
 
-// samplesVersion is the version of the built-in notes. A notes folder
-// carries it in its manifest, so a folder seeded once is not seeded again:
-// a tutorial the user deleted stays deleted.
-const samplesVersion = 2
+// The tutorials ship inside the program and are shown from there: they are
+// not written into the person's notes folder. A folder of one's own is for
+// one's own notes, and a guide that appears there is a file to delete, to
+// keep out of a search, and to mistake for one's writing.
 
-// samplesManifest is the hidden file that records what was seeded. A folder
-// seeded under the earlier name keeps that manifest: reading it avoids
-// reseeding a folder whose tutorials the person may have deleted.
-const samplesManifest = ".devtote-samples.json"
-
-// legacySamplesManifest is the manifest name an earlier release wrote.
-const legacySamplesManifest = ".comb-samples.json"
-
-// samplesManifestFile is the manifest's shape.
-type samplesManifestFile struct {
-	Version int      `json:"version"`
-	Files   []string `json:"files,omitempty"`
-}
-
-// sampleNames are the tutorials and the order the notebook guide links to
-// them. They are also their file names in the notes folder.
+// sampleNames are the tutorials, in the order the notebook guide links to
+// them.
 var sampleNames = []string{
 	"notebook-guide.md",
 	"markdown-guide.md",
@@ -57,27 +42,27 @@ var sampleNames = []string{
 	"plantuml-guide.md",
 }
 
-// DefaultSamples returns this launch's tutorials, in the order the
-// notebook guide links to them.
-func DefaultSamples() []Sample {
+// DefaultSamples returns this build's tutorials in the interface language:
+// a Chinese interface reads the Chinese guides, anything else the English
+// ones. They are read from the program; nothing here is written into a notes
+// folder.
+func DefaultSamples() []Sample { return SamplesIn(i18n.Locale()) }
+
+// SamplesIn returns the tutorials of locale: the Chinese guides for a Chinese
+// interface, the English ones otherwise, the same four files in either.
+func SamplesIn(locale string) []Sample {
+	directory := "samples"
+	if strings.HasPrefix(strings.ToLower(locale), "zh") {
+		directory = "samples/zh-Hans"
+	}
 	samples := make([]Sample, 0, len(sampleNames))
 	for _, name := range sampleNames {
 		samples = append(samples, Sample{
 			File: name,
-			Text: string(embeddedFile("samples/" + name)),
+			Text: string(embeddedFile(directory + "/" + name)),
 		})
 	}
 	return samples
-}
-
-// sampleAssets returns the files the tutorials show.
-func sampleAssets() []Asset {
-	return []Asset{
-		{
-			File: filepath.Join("assets", "devtote-mark.svg"),
-			Data: embeddedFile("samples/assets/devtote-mark.svg"),
-		},
-	}
 }
 
 // embeddedFile reads a file compiled into the binary. The embed directive
@@ -91,136 +76,75 @@ func embeddedFile(name string) []byte {
 	return data
 }
 
-// WriteSamples seeds dir with the tutorials when it has not been seeded
-// before, and reports how many notes it wrote. A file that is already there
-// is left alone, so a user who edited or deleted a tutorial keeps it that
-// way; the untouched built-in notes of an earlier version are removed.
-func WriteSamples(dir string) (int, error) {
+// legacySamplesManifest is the manifest an earlier release wrote when it did
+// seed: a folder that carries one had the tutorials written into it, and
+// they are removed if they are untouched.
+const legacySamplesManifest = ".comb-samples.json"
+
+// samplesManifest is the name later releases used, which is removed as well.
+const samplesManifest = ".devtote-samples.json"
+
+// legacySeedFiles are the files an earlier release seeded, and the names
+// under which it did.
+var legacySeedFiles = []string{
+	"notebook-guide.md",
+	"markdown-guide.md",
+	"mermaid-guide.md",
+	"plantuml-guide.md",
+	filepath.Join("assets", "devtote-mark.svg"),
+	filepath.Join("assets", "comb-mark.svg"),
+}
+
+// RemoveSamples deletes the tutorials an earlier release wrote into dir, and
+// the manifest that recorded them, and reports how many files it removed. A
+// file the person edited is left alone: only one that still is the built-in
+// guide is removed.
+func RemoveSamples(dir string) int {
 	if dir == "" {
-		return 0, nil
+		return 0
 	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return 0, err
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return 0, err
-	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		if legacySample(entry.Name(), filepath.Join(dir, entry.Name())) {
-			// The built-in note of an earlier version, untouched: the
-			// user's own files never match these bytes.
-			_ = os.Remove(filepath.Join(dir, entry.Name()))
+	seeded := false
+	for _, name := range []string{samplesManifest, legacySamplesManifest} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			seeded = true
+			_ = os.Remove(filepath.Join(dir, name))
 		}
 	}
-	if version, ok := readSamplesManifest(filepath.Join(dir, samplesManifest)); ok && version >= samplesVersion {
-		return 0, nil
+	if !seeded {
+		// A folder this release never seeded: its files are the person's.
+		return 0
 	}
-	if version, ok := readSamplesManifest(filepath.Join(dir, legacySamplesManifest)); ok && version >= samplesVersion {
-		return 0, nil
-	}
-
-	for _, asset := range sampleAssets() {
-		path := filepath.Join(dir, asset.File)
-		if _, err := os.Stat(path); err == nil {
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-			return 0, err
-		}
-		if err := fileio.WriteFileAtomic(path, asset.Data, 0o644); err != nil {
-			return 0, err
+	removed := 0
+	for _, name := range legacySeedFiles {
+		path := filepath.Join(dir, name)
+		if seededFile(path) {
+			if err := os.Remove(path); err == nil {
+				removed++
+			}
 		}
 	}
-
-	written := 0
-	for _, sample := range DefaultSamples() {
-		path := filepath.Join(dir, sample.File)
-		if _, err := os.Stat(path); err == nil {
-			continue
-		}
-		// Notes are ordinary user documents, not credentials; retain 0644.
-		if err := fileio.WriteFileAtomic(path, []byte(sample.Text), 0o644); err != nil { //nolint:gosec
-			return written, err
-		}
-		written++
-	}
-	// The manifest is written last: a crash before it leaves the folder
-	// unseeded, so the missing files are written on the next launch.
-	manifest, err := json.Marshal(samplesManifestFile{Version: samplesVersion, Files: sampleFiles()})
-	if err != nil {
-		return written, err
-	}
-	if err := fileio.WriteFileAtomic(filepath.Join(dir, samplesManifest), append(manifest, '\n'), 0o644); err != nil {
-		return written, err
-	}
-	return written, nil
+	// The assets directory is the seed's when it is left empty.
+	_ = os.Remove(filepath.Join(dir, "assets"))
+	return removed
 }
 
-// readSamplesManifest reads a folder's seed version, when it has one.
-func readSamplesManifest(path string) (int, bool) {
-	data, err := os.ReadFile(path) //nolint:gosec // The notes folder is the user's own.
-	if err != nil {
-		return 0, false
-	}
-	var manifest samplesManifestFile
-	if err := json.Unmarshal(data, &manifest); err != nil {
-		return 0, false
-	}
-	return manifest.Version, true
-}
-
-// sampleFiles lists the files the seed writes, for the manifest.
-func sampleFiles() []string {
-	files := make([]string, 0, len(DefaultSamples())+len(sampleAssets()))
-	for _, sample := range DefaultSamples() {
-		files = append(files, sample.File)
-	}
-	for _, asset := range sampleAssets() {
-		files = append(files, filepath.ToSlash(asset.File))
-	}
-	return files
-}
-
-// legacySamples are the files of the earlier built-in set, with the keys
-// that hold their exact text in each language: a note is removed only when
-// it still is the built-in note, never when it was edited. Their catalog
-// text deliberately keeps the earlier product name: changing it would stop
-// an untouched old note from matching.
-var legacySamples = []struct {
-	file string
-	key  string
-}{
-	{file: "welcome.md", key: "notes.sample.welcome"},
-	{file: "markdown-demo.md", key: "notes.sample.markdown"},
-	{file: "keyboard-and-links.md", key: "notes.sample.keyboard"},
-}
-
-// legacySample reports whether path is an untouched built-in note of the
-// earlier set.
-func legacySample(name, path string) bool {
-	var key string
-	for _, legacy := range legacySamples {
-		if legacy.file == name {
-			key = legacy.key
-			break
-		}
-	}
-	if key == "" {
-		return false
-	}
+// seededFile reports whether path is a tutorial this program writes: its
+// text is one of the embedded guides, in any language, byte for byte.
+func seededFile(path string) bool {
 	data, err := os.ReadFile(path) //nolint:gosec // The notes folder is the user's own.
 	if err != nil {
 		return false
 	}
 	text := string(data)
-	for _, locale := range l10n.Catalog.Languages() {
-		if l10n.RawIn(locale, key) == text {
-			return true
+	for _, name := range sampleNames {
+		for _, directory := range []string{"samples", "samples/zh-Hans"} {
+			if embeddedFile(directory+"/"+name) != nil && string(embeddedFile(directory+"/"+name)) == text {
+				return true
+			}
 		}
+	}
+	if asset := embeddedFile("samples/assets/devtote-mark.svg"); asset != nil && string(asset) == text {
+		return true
 	}
 	return false
 }

@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/Marlowick/DevTote/internal/core/pinyin"
 )
 
 // Field is where a query found a note, from the text of it to its tags: a
@@ -63,12 +65,16 @@ func (ix *Index) Search(query string) []Match {
 type query struct{ terms []term }
 
 // term is one word of a query: its text or its expression, the field it
-// looks in, and whether it is to be left out.
+// looks in, whether it is to be left out, and its pinyin, computed once so
+// that a folder of notes is not read again for every word of every search.
 type term struct {
 	field   string
 	literal string
 	re      *regexp.Regexp
 	neg     bool
+	// reading and initials are the literal as pinyin, empty when the term is
+	// not letters a reading could match.
+	reading, initials string
 }
 
 // parseQuery reads the words of a search text. A malformed expression is
@@ -128,6 +134,13 @@ func parseQuery(text string) query {
 			continue
 		}
 		t.literal = strings.ToLower(t.literal)
+		if t.literal != "" {
+			// The words a search is typed as change little and are matched
+			// against every note: what they read as is worked out once.
+			readings := strings.ToLower(pinyin.Readings(t.literal))
+			t.reading = readings
+			t.initials = strings.ToLower(pinyin.Initials(t.literal))
+		}
 		q.terms = append(q.terms, t)
 	}
 	return q
@@ -247,14 +260,49 @@ func (q query) match(note Note) (Match, bool) {
 
 // matches reports whether value holds the term. A tag is compared whole
 // when the term names the tag field, and as a part of it otherwise.
+//
+// A term typed in letters also finds a word written in hanzi, by its reading:
+// "biji" finds 笔记, and "bj" finds it by its initials. The comparison runs
+// over both panes of every character whose reading is known, so that a query
+// never has to know which language the text is in.
 func (t term) matches(value string, tag bool) bool {
 	if t.re == nil {
 		if tag && t.field == "tag" {
 			return strings.EqualFold(value, t.literal)
 		}
-		return strings.Contains(value, t.literal)
+		if strings.Contains(value, t.literal) {
+			return true
+		}
+		return pinyinMatch(value, t.literal)
 	}
-	return t.re.MatchString(value)
+	return t.re.MatchString(value) || pinyinRegex(value, t.re)
+}
+
+// pinyinMatch reports whether letter, typed in letters, is part of value's
+// reading or of its initials.
+func pinyinMatch(value, letter string) bool {
+	if letter == "" || !hasHanzi(letter) && !hasHanzi(value) {
+		return false
+	}
+	return strings.Contains(pinyin.Readings(value), letter) ||
+		strings.Contains(pinyin.Initials(value), letter)
+}
+
+// pinyinRegex reports whether a regular expression written in letters finds
+// value's reading or initials, as the pattern it would be on that text.
+func pinyinRegex(value string, re *regexp.Regexp) bool {
+	return re.MatchString(pinyin.Readings(value)) || re.MatchString(pinyin.Initials(value))
+}
+
+// hasHanzi reports whether s holds a character above ASCII, which a reading
+// may be known for.
+func hasHanzi(s string) bool {
+	for _, r := range s {
+		if r > 127 {
+			return true
+		}
+	}
+	return false
 }
 
 // lineWithTerm returns the first line of text holding the term, trimmed and

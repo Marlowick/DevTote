@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/command"
 
+	"github.com/Marlowick/DevTote/internal/core/pinyin"
 	"github.com/Marlowick/DevTote/internal/l10n"
 	"github.com/Marlowick/DevTote/internal/tool"
 	"github.com/Marlowick/DevTote/internal/ui/components"
@@ -129,8 +130,10 @@ func commandScore(item command.Item, terms []string) (int, bool) {
 	all := title + " " + keywords
 	score := 0
 	for _, term := range terms {
-		if !strings.Contains(all, term) {
-			if !subsequence(all, term) {
+		// A query typed in letters finds a command named in hanzi: "biji"
+		// reads 笔记, and "bj" reads it by its initials.
+		if !strings.Contains(all, term) && !pinyinHit(all, term) {
+			if !subsequence(all, term) && !subsequence(pinyin.Initials(all), term) {
 				return 0, false
 			}
 			score += 10
@@ -150,6 +153,16 @@ func commandScore(item command.Item, terms []string) (int, bool) {
 		}
 	}
 	return score, true
+}
+
+// pinyinHit reports whether a term typed in letters is part of text's reading:
+// the spellings of the hanzi in it, or their initials.
+func pinyinHit(text, term string) bool {
+	if term == "" {
+		return false
+	}
+	return strings.Contains(pinyin.Readings(text), term) ||
+		strings.Contains(pinyin.Initials(text), term)
 }
 
 // subsequence reports whether every rune of term occurs in text in order.

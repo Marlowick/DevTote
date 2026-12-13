@@ -104,6 +104,7 @@ func TestPaletteCategoryOrderAndEditorPanels(t *testing.T) {
 	order := []string{
 		tool.CategoryTools.Label(), tool.CategoryEditor.Label(),
 		tool.CategoryCompare.Label(), tool.CategoryNotes.Label(),
+		tool.CategoryFile.Label(), tool.CategoryTabs.Label(),
 		tool.CategoryApplication.Label(),
 	}
 	rank := func(category tool.Category) int { return slices.Index(order, category.Label()) }
@@ -180,8 +181,8 @@ func TestCommandsStayBilingualAcrossLocaleChanges(t *testing.T) {
 	if _, ok := commandByID(chinese, tool.ID(previewDiffTool)); ok {
 		t.Error("the removed diff-preview command is still in the palette")
 	}
-	if _, ok := commandByID(chinese, cmdOpenFile); ok {
-		t.Error("the file-open command is still in the palette")
+	if _, ok := commandByID(chinese, cmdOpenFile); !ok {
+		t.Error("the file-open command is missing from the palette")
 	}
 }
 
@@ -299,16 +300,31 @@ func TestPaletteDoesNotListItself(t *testing.T) {
 	}
 }
 
-func TestPaletteHidesFileAndTabCommands(t *testing.T) {
+func TestPaletteListsFileAndTabCommandsAfterTheTools(t *testing.T) {
 	a, _ := commandTestApp(t, "en")
 	a.commands = a.buildCommands()
 	items := a.paletteCommands()
+	firstTool := -1
+	for i, item := range items {
+		if a.commandCategories[item.ID] == tool.CategoryTools {
+			firstTool = i
+			break
+		}
+	}
+	if firstTool < 0 {
+		t.Fatal("the palette lists no tool command")
+	}
 	for _, id := range []string{
 		cmdOpenFile, cmdSave, cmdSaveAs, cmdNewTab, cmdCloseTab,
 		cmdNextTab, cmdPrevTab, cmdCloseAll,
 	} {
-		if _, ok := commandByID(items, id); ok {
-			t.Errorf("menu command %q is still in the palette", id)
+		item, ok := commandByID(items, id)
+		if !ok {
+			t.Fatalf("menu command %q is missing from the palette", id)
+		}
+		index := slices.IndexFunc(items, func(candidate command.Item) bool { return candidate.ID == item.ID })
+		if index < firstTool {
+			t.Errorf("menu command %q sorts before the tools", id)
 		}
 	}
 	for _, id := range []string{
@@ -318,5 +334,21 @@ func TestPaletteHidesFileAndTabCommands(t *testing.T) {
 		if _, ok := commandByID(items, id); ok {
 			t.Errorf("tool command %q is still in the palette", id)
 		}
+	}
+}
+
+func TestNewTabIsOneBehavior(t *testing.T) {
+	a, factories := commandTestApp(t, "en")
+	a.tools.Bind(a.ws.Registry(), factories)
+	t.Cleanup(func() { _ = a.ws.CloseAll() })
+	a.open(string(editorTool.JSON))
+	a.defaultTool = string(editorTool.JSON)
+
+	// The command must not follow the last opened tool: Cmd+T and the palette
+	// entry both mean "a new text file".
+	a.run(cmdNewTab)
+	tab, ok := a.ws.Current().(*editorTool.Tab)
+	if !ok || tab.Mode() != editorTool.Plain {
+		t.Fatalf("cmdNewTab opened %v, want a plain editor", tab)
 	}
 }

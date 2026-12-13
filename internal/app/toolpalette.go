@@ -22,44 +22,50 @@ const editorActionPrefix = "editor:"
 
 // paletteCommands returns static and context-sensitive commands in stable
 // category order. Search still ranks matches by quality inside the palette.
+//
+// Every command the app has is listed, file and tab commands included: a
+// keyboard-first app whose palette hides Open, Save or Close Tab makes them
+// reachable only by remembering a chord. They sort into their own groups,
+// after the tools, rather than being left out.
 func (a *App) paletteCommands() []command.Item {
-	// File and tab commands live in the menus and their shortcuts. The
-	// palette itself is already open, so it does not list itself either.
-	items := make([]command.Item, 0, len(a.commands))
+	items := make([]command.Item, 0, len(a.commands)+8)
 	for _, item := range a.commands {
-		if !hiddenFromPalette(item.ID) {
-			items = append(items, item)
+		if item.ID == cmdPalette {
+			// The palette is already open: listing itself adds nothing.
+			continue
 		}
+		items = append(items, item)
 	}
-	if e, ok := a.ws.Current().(*editorTool.Tab); ok {
-		for _, p := range e.Panels() {
-			items = append(items, a.paletteTitled(tool.CategoryEditor, l10n.T("category.tools"), command.Item{
-				ID:       toolCommandPrefix + p.Name,
-				Title:    p.Title,
-				Detail:   p.Detail,
-				Keywords: l10n.Search("panel."+p.Name+".search") + " " + l10n.Search("search.panel"),
-			}))
-		}
-		items = append(items, a.editorCommandItems(e)...)
-	}
+	// What the tab shown contributes: an editor's panels and actions. The
+	// tab answers for itself, so the palette does not ask which tool it is.
+	items = append(items, a.tabCommandItems(a.ws.Current())...)
+	items = append(items, a.newFileModeItems()...)
 	sort.SliceStable(items, func(i, j int) bool {
 		return a.commandCategories[items[i].ID].Rank() < a.commandCategories[items[j].ID].Rank()
 	})
 	return items
 }
 
-// hiddenFromPalette reports whether a command belongs to a menu or
-// shortcut rather than the palette's searchable list.
-func hiddenFromPalette(id string) bool {
-	switch id {
-	case cmdPalette, cmdOpenFile, cmdSave, cmdSaveAs,
-		cmdNewTab, cmdCloseTab, cmdNextTab, cmdPrevTab, cmdCloseAll:
-		return true
+// newFileModeItems returns one palette command per language mode, so that
+// "new JSON" is searchable: the New File chooser and the three-modifier
+// chord stay, but neither is the only way in.
+func (a *App) newFileModeItems() []command.Item {
+	items := make([]command.Item, 0, len(a.modes))
+	for _, mode := range a.modes {
+		items = append(items, a.paletteTitled(tool.CategoryFile,
+			l10n.Tf("command.newMode.prefix", map[string]any{"mode": mode.Title}),
+			command.Item{
+				ID:     newFilePrefix + mode.Name,
+				Title:  l10n.T("command.newMode.title"),
+				Detail: l10n.T("command.newMode.detail"),
+				Keywords: mode.Keywords + " " + mode.Title + " " + mode.Name + " " +
+					l10n.Search("command.newMode.search"),
+			}))
 	}
-	return false
+	return items
 }
 
-// editorCommandItems returns the palette's commands for the editor: one to
+// editorCommandItems returns the palette commands for the editor: one to
 // open the mode picker, and the actions on the text, enabled only where
 // they can run.
 func (a *App) editorCommandItems(t *editorTool.Tab) []command.Item {
@@ -89,7 +95,7 @@ func (a *App) editorCommandItems(t *editorTool.Tab) []command.Item {
 		items = append(items, a.paletteTitled(tool.CategoryEditor, action.prefix, command.Item{
 			ID:       editorActionPrefix + action.name,
 			Title:    l10n.T(action.titleKey),
-			Detail:   l10n.T("editor." + action.name + "Hint"),
+			Detail:   l10n.T("palette.editorDetail") + " · " + l10n.T("editor."+action.name+"Hint"),
 			Keywords: l10n.Search("command.editorAction.search") + " " + l10n.Search("editor."+action.name),
 		}))
 	}
@@ -129,4 +135,20 @@ func (a *App) runEditorAction(id string) bool {
 	}
 	a.draw()
 	return true
+}
+
+// editorPanelItems returns the palette commands that open a tool beside the
+// editor: one per panel the mode offers.
+func (a *App) editorPanelItems(e *editorTool.Tab) []command.Item {
+	panels := e.Panels()
+	items := make([]command.Item, 0, len(panels))
+	for _, p := range panels {
+		items = append(items, a.paletteTitled(tool.CategoryEditor, l10n.T("category.tools"), command.Item{
+			ID:       toolCommandPrefix + p.Name,
+			Title:    p.Title,
+			Detail:   l10n.T("palette.panelDetail") + " · " + p.Detail,
+			Keywords: l10n.Search("panel."+p.Name+".search") + " " + l10n.Search("search.panel"),
+		}))
+	}
+	return items
 }

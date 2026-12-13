@@ -1,16 +1,149 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">代码旅行包 App 图标</title>
+  <desc id="desc">纯深蓝圆角方形背景上的蓝色旅行包，带有双提手、青色描边和白色代码符号。</desc>
   <defs>
-    <linearGradient id="h-bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#1d4ed8"/>
-      <stop offset="1" stop-color="#0891b2"/>
+    <linearGradient id="background" x1="0.12" y1="0" x2="0.88" y2="1">
+      <stop offset="0" stop-color="#16568f"/>
+      <stop offset="0.48" stop-color="#0d3b70"/>
+      <stop offset="1" stop-color="#071f45"/>
     </linearGradient>
+    <radialGradient id="halo" cx="50%" cy="42%" r="58%">
+      <stop offset="0" stop-color="#4cc8f2" stop-opacity="0.28"/>
+      <stop offset="0.62" stop-color="#249bcf" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#249bcf" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bagTop" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0" stop-color="#516a7f"/>
+      <stop offset="0.5" stop-color="#354e65"/>
+      <stop offset="1" stop-color="#213a54"/>
+    </linearGradient>
+    <linearGradient id="bagFront" x1="0.08" y1="0" x2="0.88" y2="1">
+      <stop offset="0" stop-color="#45a9df"/>
+      <stop offset="0.42" stop-color="#2d8dce"/>
+      <stop offset="1" stop-color="#1763aa"/>
+    </linearGradient>
+    <linearGradient id="bagSide" x1="0" y1="0.3" x2="1" y2="0.6">
+      <stop offset="0" stop-color="#0b2742"/>
+      <stop offset="0.65" stop-color="#123757"/>
+      <stop offset="1" stop-color="#1c5b88"/>
+    </linearGradient>
+    <linearGradient id="sideCap" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#64c5ec"/>
+      <stop offset="0.5" stop-color="#3299d1"/>
+      <stop offset="1" stop-color="#2074b0"/>
+    </linearGradient>
+    <linearGradient id="handle" x1="0" y1="0" x2="1" y2="0.85">
+      <stop offset="0" stop-color="#233b51"/>
+      <stop offset="0.52" stop-color="#456075"/>
+      <stop offset="1" stop-color="#263f56"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a2e8fb"/>
+      <stop offset="0.45" stop-color="#6dd0f1"/>
+      <stop offset="1" stop-color="#39a6dc"/>
+    </linearGradient>
+    <linearGradient id="lowerShade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b3c70" stop-opacity="0"/>
+      <stop offset="1" stop-color="#082e5a" stop-opacity="0.72"/>
+    </linearGradient>
+    <filter id="bagShadow" x="-30%" y="-30%" width="170%" height="180%">
+      <feDropShadow dx="0" dy="25" stdDeviation="24" flood-color="#12344d" flood-opacity="0.4"/>
+    </filter>
+    <filter id="symbolShadow" x="-40%" y="-40%" width="180%" height="190%">
+      <feDropShadow dx="4" dy="7" stdDeviation="3" flood-color="#075284" flood-opacity="0.62"/>
+    </filter>
+    <filter id="softBlur" x="-30%" y="-100%" width="160%" height="300%">
+      <feGaussianBlur stdDeviation="17"/>
+    </filter>
+    <clipPath id="iconClip">
+      <rect x="32" y="32" width="960" height="960" rx="216"/>
+    </clipPath>
+    <clipPath id="frontClip">
+      <path d="M305 523 L831 489 Q855 487 855 514 L855 738 Q855 810 783 826 L337 858 Q305 861 305 826 Z"/>
+    </clipPath>
   </defs>
-  <rect x="16" y="16" width="480" height="480" rx="118" fill="url(#h-bg)"/>
-  <g fill="#f8fafc">
-    <rect x="118" y="118" width="120" height="120" rx="28"/>
-    <rect x="274" y="118" width="120" height="120" rx="28" fill-opacity=".55"/>
-    <rect x="118" y="274" width="120" height="120" rx="28" fill-opacity=".55"/>
-    <rect x="274" y="274" width="120" height="120" rx="28"/>
+
+  <!-- 圆角图标底板 -->
+  <g id="icon-background">
+    <rect x="32" y="32" width="960" height="960" rx="216" fill="url(#background)"/>
+    <g clip-path="url(#iconClip)">
+      <rect x="32" y="32" width="960" height="960" fill="url(#halo)"/>
+      <circle cx="165" cy="188" r="245" fill="#65c7ef" opacity="0.06"/>
+      <circle cx="905" cy="885" r="330" fill="#020f25" opacity="0.16"/>
+      <path d="M85 330 C262 143 489 84 763 120" fill="none" stroke="#7fd8f5" stroke-width="4" opacity="0.12"/>
+    </g>
+    <rect x="46" y="46" width="932" height="932" rx="202" fill="none" stroke="#8edcf5" stroke-width="5" opacity="0.22"/>
   </g>
-  <circle cx="334" cy="334" r="26" fill="#22d3ee"/>
+
+  <!-- 接地阴影 -->
+  <ellipse id="ground-shadow" cx="514" cy="835" rx="327" ry="46" fill="#12344d" opacity="0.38" filter="url(#softBlur)"/>
+
+  <g id="bag" filter="url(#bagShadow)">
+    <!-- 后方提手 -->
+    <g id="rear-handle">
+      <path d="M293 386 C301 320 326 260 358 220 Q372 202 389 214 Q404 226 392 247 C370 287 361 332 361 379 Z" fill="#102c46" stroke="#3e8db8" stroke-width="5"/>
+      <path d="M574 366 C574 312 585 268 609 234 Q622 216 637 229 Q650 242 643 265 L638 363 Z" fill="#0b2943" stroke="#3b83ad" stroke-width="5"/>
+      <path d="M365 203 Q374 185 401 184 L625 184 Q654 185 664 207 L669 250 L638 263 L391 259 L363 244 Z" fill="url(#handle)"/>
+      <path d="M396 194 L624 194 Q641 194 649 205" fill="none" stroke="#6d8292" stroke-width="6" stroke-linecap="round" opacity="0.5"/>
+    </g>
+
+    <!-- 包身顶部 -->
+    <g id="bag-top">
+      <path d="M180 535 C176 453 210 400 275 369 C306 354 343 349 386 349 L705 349 C785 349 836 399 850 475 Q854 488 850 501 L319 541 C312 470 287 415 252 397 C210 414 184 465 180 535 Z" fill="url(#bagTop)" stroke="url(#rim)" stroke-width="10" stroke-linejoin="round"/>
+      <path d="M213 423 C264 367 327 368 398 367 L704 367 C766 367 807 400 826 450" fill="none" stroke="#718797" stroke-width="8" opacity="0.27" stroke-linecap="round"/>
+      <path d="M201 493 C351 472 489 492 633 470 C723 456 794 464 845 449 L854 498 L313 548 Z" fill="#142f49" opacity="0.32"/>
+      <path d="M239 391 C281 366 327 363 386 363 L704 363" fill="none" stroke="#142c43" stroke-width="7" stroke-linecap="round"/>
+    </g>
+
+    <!-- 前方双提手 -->
+    <g id="front-handle">
+      <path d="M356 379 C354 323 358 272 374 231 Q383 207 399 207 Q417 208 424 234 C442 278 445 327 439 376 Z" fill="url(#handle)" stroke="#7bd5f2" stroke-width="6" stroke-linejoin="round"/>
+      <path d="M629 367 C621 317 611 273 603 248 Q596 224 611 215 Q628 205 642 227 C670 267 692 316 707 361 Z" fill="url(#handle)" stroke="#7bd5f2" stroke-width="6" stroke-linejoin="round"/>
+      <path d="M382 185 Q390 178 408 179 L626 179 Q655 180 666 200 L671 233 Q674 252 653 257 L401 257 Q380 254 376 236 L372 208 Q370 193 382 185 Z" fill="url(#handle)"/>
+      <path d="M403 189 L625 189 Q643 189 652 200" fill="none" stroke="#748a9b" stroke-width="6" stroke-linecap="round" opacity="0.55"/>
+      <path d="M403 242 L650 242" fill="none" stroke="#1a334a" stroke-width="18" stroke-linecap="round"/>
+      <ellipse cx="389" cy="215" rx="24" ry="34" fill="#132d44" transform="rotate(-10 389 215)"/>
+      <ellipse cx="394" cy="216" rx="12" ry="22" fill="#0a2339" transform="rotate(-10 394 216)"/>
+      <path d="M657 197 Q679 207 677 230 Q676 244 666 253" fill="none" stroke="#102b42" stroke-width="12" stroke-linecap="round"/>
+    </g>
+
+    <!-- 主前面板 -->
+    <g id="front-panel">
+      <path d="M305 523 L831 489 Q855 487 855 514 L855 738 Q855 810 783 826 L337 858 Q305 861 305 826 Z" fill="url(#bagFront)" stroke="url(#rim)" stroke-width="10" stroke-linejoin="round"/>
+      <g clip-path="url(#frontClip)">
+        <path d="M299 762 C476 779 680 744 863 711 L870 868 L297 893 Z" fill="url(#lowerShade)"/>
+        <path d="M319 548 L841 512" fill="none" stroke="#8bd8f2" stroke-width="4" opacity="0.3"/>
+        <path d="M333 829 L780 797 Q827 789 839 752" fill="none" stroke="#0a3b6b" stroke-width="17" opacity="0.85"/>
+        <path d="M338 846 L784 813 Q839 802 845 757" fill="none" stroke="#51b5e4" stroke-width="5" opacity="0.75"/>
+      </g>
+      <path d="M315 531 L837 496" fill="none" stroke="#123e63" stroke-width="18" stroke-linecap="round"/>
+      <path d="M316 519 L836 486" fill="none" stroke="#78d3f1" stroke-width="6" stroke-linecap="round"/>
+    </g>
+
+    <!-- 左侧包面 -->
+    <g id="side-panel">
+      <path d="M254 391 C291 403 313 458 319 531 L320 826 Q321 863 287 856 L230 832 C195 817 179 784 179 738 L178 552 C177 475 199 422 232 399 Q243 391 254 391 Z" fill="url(#bagSide)" stroke="url(#rim)" stroke-width="10" stroke-linejoin="round"/>
+      <path d="M252 395 C286 410 307 459 313 522 L314 572 C280 567 252 552 232 529 C213 507 215 462 227 428 Q237 402 252 395 Z" fill="url(#sideCap)"/>
+      <path d="M252 395 C286 410 307 459 313 522" fill="none" stroke="#a2e8fb" stroke-width="6" stroke-linecap="round"/>
+      <path d="M260 456 C278 483 275 513 255 535 C245 546 235 555 229 570" fill="none" stroke="#0a263f" stroke-width="10" stroke-linecap="round"/>
+      <path d="M190 548 C195 476 211 430 240 402" fill="none" stroke="#091f35" stroke-width="28" stroke-linecap="round"/>
+      <path d="M191 540 C198 475 213 433 240 406" fill="none" stroke="#50add9" stroke-width="14" stroke-linecap="round"/>
+      <path d="M194 532 C202 477 215 441 235 418" fill="none" stroke="#102e49" stroke-width="7" stroke-linecap="round"/>
+      <path d="M228 419 L194 538" fill="none" stroke="#77d2ef" stroke-width="5" stroke-linecap="round"/>
+    </g>
+
+    <!-- 代码标志：加粗以保证小尺寸辨识度 -->
+    <g id="code-symbol" transform="rotate(-4 570 654)" filter="url(#symbolShadow)" fill="none" stroke="#fffef4" stroke-width="32" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M488 576 L394 641 Q380 651 394 663 L488 724"/>
+      <path d="M599 552 L535 754" stroke-width="35"/>
+      <path d="M649 578 L739 636 Q754 647 739 660 L649 720"/>
+    </g>
+
+    <!-- 边缘高光 -->
+    <g id="highlights" fill="none" stroke-linecap="round">
+      <path d="M275 369 C307 354 344 351 387 351 L478 351" stroke="#b1edfb" stroke-width="4" opacity="0.7"/>
+      <path d="M713 355 C778 361 821 402 839 459" stroke="#9ee4f8" stroke-width="4" opacity="0.65"/>
+      <path d="M851 526 L851 725 Q851 786 809 809" stroke="#47addf" stroke-width="4" opacity="0.75"/>
+    </g>
+  </g>
 </svg>

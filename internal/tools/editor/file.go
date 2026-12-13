@@ -74,6 +74,7 @@ func (t *Tab) Load(path string) error {
 	t.state.SetSelections(uieditor.Selection{})
 	t.sheet, t.sheetText = nil, ""
 	t.results, t.shown = nil, false
+	t.rememberDisk()
 	return nil
 }
 
@@ -137,6 +138,7 @@ func (t *Tab) writeTo(path string) error {
 		return err
 	}
 	t.buf.MarkSaved()
+	t.rememberDisk()
 	return nil
 }
 

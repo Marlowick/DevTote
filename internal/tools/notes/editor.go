@@ -63,6 +63,9 @@ type Editor struct {
 	// attachmentRoot returns the notes folder, under which pasted images
 	// are kept; the notebook sets it.
 	attachmentRoot func() string
+	// builtinImage returns a picture the program carries, by its relative
+	// path: a guide shows its mark without a file beside it.
+	builtinImage func(string) ([]byte, bool)
 
 	// anchor is the heading to scroll to within the note, and anchorSeq
 	// counts the requests for one, so that asking for the same heading
@@ -168,7 +171,16 @@ func (e *Editor) SetAttachmentRoot(fn func() string) { e.attachmentRoot = fn }
 // loadImage reads an image beside the note: a path relative to the note's
 // folder, or an absolute path, that stays inside the notes folder. A link
 // that leaves it is refused, as a note link that climbs out is.
+//
+// A picture the program carries — the mark a built-in guide shows — is read
+// from the program rather than from a file, so a guide reads the same
+// whether or not a notes folder exists.
 func (e *Editor) loadImage(url string) (ui.ImageSource, error) {
+	if e.builtinImage != nil {
+		if data, ok := e.builtinImage(url); ok {
+			return ui.ParseSVG(data)
+		}
+	}
 	root := ""
 	if e.attachmentRoot != nil {
 		root = e.attachmentRoot()
@@ -178,6 +190,11 @@ func (e *Editor) loadImage(url string) (ui.ImageSource, error) {
 	}
 	return loadImageIn(root, filepath.Dir(e.note.Path), url)
 }
+
+// SetBuiltinImage gives the editor the pictures the program carries, by the
+// relative path a note links to them with: a guide shows its mark without a
+// file beside it.
+func (e *Editor) SetBuiltinImage(fn func(string) ([]byte, bool)) { e.builtinImage = fn }
 
 // onInput takes Cmd+V when the clipboard holds an image, and leaves every
 // other key and paste to the editor.

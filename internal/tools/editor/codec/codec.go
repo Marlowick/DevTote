@@ -29,6 +29,10 @@ type State struct {
 	fromURLSafe bool
 	// view is the editor the result shows in, kept across frames.
 	view result.Code
+	// resultActions builds the row that copies, saves or writes the answer
+	// back; onReplace writes it, which the editor gives.
+	resultActions func(*ui.Context, string, string, func() bool)
+	onReplace     func(string)
 }
 
 // View builds the panel: what to do, and what it comes to.
@@ -56,12 +60,43 @@ func (s *State) View(c *ui.Context, document string) {
 			components.Empty(c, t, "codec-idle", l10n.T("codec.empty.title"),
 				l10n.T("codec.empty.body"), nil)
 		default:
+			// Whatever the encoder made can leave the panel: copied, saved,
+			// or written back over the text it came from.
+			s.actions(c, document)
 			// What is made is code — the base64 of a document, a decoded
 			// payload — and reads as code.
 			s.view.Show(c, "codec-out", s.out, s.filename())
 		}
 	})
 }
+
+// actions builds the row that takes the answer out of the panel.
+func (s *State) actions(c *ui.Context, document string) {
+	if s.resultActions == nil {
+		return
+	}
+	s.resultActions(c, "codec-actions", s.out, func() bool {
+		s.replace(document)
+		return true
+	})
+}
+
+// replace writes the answer back over the text it came from, through the
+// editor's own edit, which the panel does not make itself.
+func (s *State) replace(document string) {
+	if s.onReplace != nil {
+		s.onReplace(s.out)
+	}
+}
+
+// SetResultActions gives the panel the editor's row of result actions: copy,
+// save, and write back.
+func (s *State) SetResultActions(fn func(*ui.Context, string, string, func() bool)) {
+	s.resultActions = fn
+}
+
+// SetReplace gives the panel the way to write its answer into the document.
+func (s *State) SetReplace(fn func(string)) { s.onReplace = fn }
 
 // filename names the result's language, which the editor picks by it: a
 // decoded payload is JSON often enough to be worth highlighting.
