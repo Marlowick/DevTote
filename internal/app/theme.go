@@ -19,9 +19,7 @@ func (a *App) setTheme(choice string) {
 	if !a.applyTheme(choice) {
 		return
 	}
-	if a.store != nil {
-		a.store.SetTheme(choice)
-	}
+	a.keepSettings(func() error { return a.store.SetTheme(choice) })
 	a.installMenu()
 	a.draw()
 }

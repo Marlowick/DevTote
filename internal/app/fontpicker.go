@@ -101,9 +101,7 @@ func (a *App) chooseFont(id string) {
 		return
 	}
 	theme.SetUIFont(name)
-	if a.store != nil {
-		a.store.SetFont(name)
-	}
+	a.keepSettings(func() error { return a.store.SetFont(name) })
 	a.fontPick.Open = false
 	a.draw()
 }

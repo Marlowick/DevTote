@@ -113,6 +113,10 @@ type Editor struct {
 	meta func(c *ui.Context)
 
 	// lifetime cancels the diagram renderers when the card closes, and
+	// trustText is the text the diagrams were allowed for, and trustAsk is
+	// how the question about drawing them is put.
+	trustText string
+	trustAsk  func(ask func(bool), languages []string)
 	// diagrams are the pictures its fenced blocks drew.
 	lifetime context.Context
 	cancel   context.CancelFunc
@@ -162,6 +166,34 @@ func NewEditor(note Note, bindings []editor.Binding) *Editor {
 	// input sees the key before its own paste command.
 	e.code.OnInput = e.onInput
 	return e
+}
+
+// SetTrustPrompt gives the note the way to ask whether its fenced diagrams
+// may be drawn: a diagram is a program run on this computer, on the note's
+// own words, so a note is source until its reader says otherwise.
+func (e *Editor) SetTrustPrompt(prompt func(ask func(bool), languages []string), changed func()) {
+	e.trustAsk = prompt
+	e.diagrams.SetTrustPrompt(func(answer func(bool)) {
+		prompt(func(trusted bool) { answer(trusted) }, e.askedDiagramLanguages())
+	}, changed)
+}
+
+// MarkOwnNote tells the note that it is read from the person's notes folder,
+// whose diagrams are drawn without asking.
+func (e *Editor) MarkOwnNote() { e.diagrams.TrustOwn() }
+
+// TrustDiagrams records the answer for this note's diagrams.
+func (e *Editor) TrustDiagrams(trusted bool) { e.diagrams.Trust(trusted) }
+
+// DiagramsTrusted reports whether the note's diagrams may be drawn.
+func (e *Editor) DiagramsTrusted() bool { return e.diagrams.Trusted() }
+
+// askedDiagramLanguages names the diagrams the question is about.
+func (e *Editor) askedDiagramLanguages() []string {
+	if lang := string(e.diagrams.AskedLanguage()); lang != "" {
+		return []string{lang}
+	}
+	return nil
 }
 
 // SetAttachmentRoot gives the editor the notes folder, under which pasted
@@ -540,6 +572,17 @@ func (e *Editor) save(force bool) error {
 func (e *Editor) View(c *ui.Context) {
 	e.applyCodeTheme(c.Theme())
 	e.services = c.Services()
+	// A note whose words changed is a note nobody answered for: its
+	// diagrams are source again until they are allowed once more. A note
+	// of one's own keeps its answer — it is the person's own text, and
+	// they are the ones typing it.
+	if text := e.buf.String(); text != e.trustText {
+		if e.diagrams.Trusted() {
+			e.diagrams.Revoke()
+		}
+		e.diagrams.Reset()
+		e.trustText = text
+	}
 	if e.preview {
 		e.rendered(c)
 		return

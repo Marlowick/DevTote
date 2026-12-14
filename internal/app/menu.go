@@ -240,7 +240,9 @@ func (a *App) recentFilesItem() *mygo.MenuItem {
 	item.Submenu = append(item.Submenu, mygo.Separator(), &mygo.MenuItem{
 		Label: l10n.T("menu.clearRecent"),
 		Click: func(*mygo.MenuItem, *mygo.Window) {
-			a.store.Forget()
+			// Only the list of files: the rest of the settings is not what
+			// the item names.
+			a.keepSettings(func() error { return a.store.ClearRecentFiles() })
 			a.installMenu()
 		},
 	})

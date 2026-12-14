@@ -55,6 +55,7 @@ func TestNewNoteEditsSavesAndJoinsTheNotebook(t *testing.T) {
 	if !nb.Has(ed.Path()) {
 		t.Fatal("the saved note is not in the notebook")
 	}
+	readNotes(t, a)
 	if got, ok := a.notes.Find(ed.Path()); !ok || got.Title != "My new note" {
 		t.Fatalf("indexed note = %+v, %v", got, ok)
 	}

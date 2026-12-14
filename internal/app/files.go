@@ -69,7 +69,7 @@ func (a *App) openPath(path string) {
 	// It goes to the front of the files the app remembers, which the File
 	// menu lists.
 	if a.store != nil {
-		a.store.RememberFile(path)
+		a.keepSettings(func() error { return a.store.RememberFile(path) })
 		a.installMenu()
 	}
 	a.defaultTool = string(e.Mode())
@@ -94,6 +94,12 @@ func (a *App) saveTab() {
 		}
 		a.toastError(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
 		return
+	}
+	// The file holds what was typed, so the recovery copy is no longer the
+	// newest text: it goes with the save, or a later run offers the words
+	// the save replaced.
+	if e, ok := saver.(*editorTool.Tab); ok {
+		a.dropDraftOf(e)
 	}
 	a.draw()
 }
@@ -128,6 +134,10 @@ func (a *App) saveTabAs() {
 				a.toastError(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
 				return
 			}
+			// The draft went with the save, under the name the tab had
+			// before this one: an untitled draft stays at the end of the
+			// tab, not at the end of the file.
+			a.dropDraftOf(e)
 			// Saving under a name the mode's extension names changes how
 			// the text reads: Save.as does that, and the tab is clean.
 			a.draw()

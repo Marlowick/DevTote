@@ -237,6 +237,11 @@ func (t *Tab) selectedInput() (panelInput, bool) {
 		end:       end,
 		startLine: strings.Count(text[:start], "\n") + 1,
 		endLine:   strings.Count(text[:end], "\n") + 1,
+		// The version is what tells a write-back that the offsets still
+		// name this range; a selection captured without it could only be
+		// found again by its text, which is ambiguous wherever the text
+		// repeats — even though the document has not moved at all.
+		version: t.buf.Version(),
 	}, true
 }
 
@@ -358,21 +363,25 @@ func (t *Tab) applyURL(save string) {
 		in.version = t.buf.Version()
 		return
 	}
-	start, end := in.rangeIn(text)
-	if start < 0 {
-		t.writeBackRefused = true
-		t.toast(l10n.T("panel.writeBackRefused"))
-		return
+	// The text is the one the range was captured from, so the offsets still
+	// name it: they are used as they are, without looking for the text
+	// again — a document with the same words twice cannot tell a search
+	// which of them the answer belongs to.
+	start, end := in.start, in.end
+	if start < 0 || start > end || end > len(text) || text[start:end] != in.text {
+		// A version that did not move but a range that does not hold the
+		// captured text: the panel's own bookkeeping, not the editor's.
+		// Fall back on the text rather than write over unknown words.
+		start, end = in.rangeIn(text)
+		if start < 0 {
+			t.writeBackRefused = true
+			t.toast(l10n.T("panel.writeBackRefused"))
+			return
+		}
 	}
 	next := text[:start] + save + text[end:]
 	if next == text {
 		return
-	}
-	if start != in.start {
-		t.writeBackMoved = true
-		t.toast(l10n.Tf("panel.writeBackMoved", map[string]any{
-			"line": strings.Count(text[:start], "\n") + 1,
-		}))
 	}
 	t.buf.Set(next)
 	// The panel keeps reading the range it wrote, so a second edit lands

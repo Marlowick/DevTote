@@ -14,6 +14,9 @@ func TestDiagramRunStartsTheRenderer(t *testing.T) {
 	t.Cleanup(func() { diagram.Commands[diagram.Mermaid] = old })
 
 	var blocks Blocks
+	// The note was allowed: a renderer runs only for a document whose
+	// reader said its diagrams may be drawn.
+	blocks.Trust(true)
 	d := blocks.block(diagram.Mermaid, "graph TD; A-->B")
 	if d.approved || d.drawing || len(d.results) != 0 {
 		t.Fatalf("merely caching a block started rendering: %+v", d)
@@ -76,6 +79,7 @@ func TestDiagramCompletionAfterEvictionIsIgnored(t *testing.T) {
 	d := blocks.block(diagram.Mermaid, "source")
 	k := diagramKey(d.lang, d.source)
 	queued := make(chan func(), 1)
+	blocks.Trust(true)
 	blocks.run(context.Background(), k, d, diagram.Style{}, func(fn func()) { queued <- fn })
 	var apply func()
 	select {
@@ -100,6 +104,9 @@ func TestDiagramStyleCacheKeepsSourceApproval(t *testing.T) {
 	light := diagram.Style{Theme: "neutral", Background: "#ffffff", PlantUSVG: true}
 	dark := diagram.Style{Theme: "dark", Background: "#202020", PlantUSVG: true}
 	var blocks Blocks
+	// The note was allowed: a renderer runs only for a document whose
+	// reader said its diagrams may be drawn.
+	blocks.Trust(true)
 	d := blocks.block(diagram.Mermaid, "graph TD; A-->B")
 	if d.needsRender(light) {
 		t.Fatal("an unapproved diagram would render automatically")
@@ -138,8 +145,12 @@ func TestDiagramStyleChangeCancelsObsoleteRun(t *testing.T) {
 	light := diagram.Style{Theme: "neutral"}
 	dark := diagram.Style{Theme: "dark"}
 	var blocks Blocks
+	// The note was allowed: a renderer runs only for a document whose
+	// reader said its diagrams may be drawn.
+	blocks.Trust(true)
 	d := blocks.block(diagram.Mermaid, "graph TD; A-->B")
 	queued := make(chan func(), 1)
+	blocks.Trust(true)
 	blocks.run(context.Background(), diagramKey(d.lang, d.source), d, light, func(fn func()) { queued <- fn })
 	select {
 	case <-started:
@@ -166,6 +177,7 @@ func runTestDiagram(t *testing.T, blocks *Blocks, d *diagramBlock, style diagram
 		reload = func(fn func()) { fn() }
 	}
 	finished := make(chan struct{})
+	blocks.Trust(true)
 	blocks.run(context.Background(), diagramKey(d.lang, d.source), d, style, func(fn func()) {
 		reload(fn)
 		close(finished)

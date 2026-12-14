@@ -343,24 +343,27 @@ cannot disagree.
 
 `settings.Settings.NotesDir` is the persisted notes source. **Notes →
 Choose notes folder…** opens a native directory picker and writes the chosen
-path to `settings.json`; an empty value uses Documents/Notes. Relative paths
-are resolved beside the settings file. Switching folders reindexes and resets
-the notebook's reading trail, refuses while an unsaved note is open, and never
-moves existing files. The default folder gets the first-run samples; a newly
-chosen folder is not seeded unexpectedly.
+path to `settings.json`. Nothing reads the notes folder at startup: the first
+use of the notebook or of notes search asks for a folder, and the answer is
+remembered. Relative paths are resolved beside the settings file. Switching
+folders reindexes and resets the notebook's reading trail, refuses while an
+unsaved note is open, and never moves existing files. No folder is seeded: a
+folder holds only notes its owner wrote.
 
 **Help → DevTote user guide** renders the embedded Markdown guides offline.
 `internal/app/help/guide_en.md` and `guide_zh-Hans.md` are selected by the
 current locale and shown in a scrollable dialog.
 
-## Built-in note samples
+## Built-in tutorials
 
-The tutorial notes and the mark they show are ordinary files under
-`internal/tools/notes/samples/`, compiled into the binary with `go:embed`.
-The seeding code reads them through `embed.FS`; prose changes do not escape
-Go string quoting, and a missing file is a build error. The localized legacy
-sample strings stay in the catalogs because they are exact-match baselines
-for removing untouched notes from an earlier release.
+The tutorial notes and the drawings they show are ordinary files under
+`internal/app/help/guides/`, compiled into the binary with `go:embed`
+(`help.All(locale)` and `help.Drawings()`). **Help → Open the tutorials** opens
+them as notebook cards under `guide:` pseudo-paths, read-only and outside the
+notes folder. `internal/tools/notes/samples/` keeps the copies an earlier
+release wrote into the notes folder, so that `notes.RemoveSamples` can delete
+them when they are still untouched; the catalogs keep the localized strings
+those files were seeded with, as the exact-match baselines for that removal.
 
 ## Icons
 

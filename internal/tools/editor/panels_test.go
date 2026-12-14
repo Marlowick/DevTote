@@ -463,3 +463,33 @@ func TestOnlyTheJSONModeIsChecked(t *testing.T) {
 		t.Fatalf("leaving JSON kept %d diagnostics", len(diags))
 	}
 }
+
+func TestWriteBackUsesTheRealSelectionDespiteRepeatedText(t *testing.T) {
+	// The selection came from the editor itself, so its version is the
+	// buffer's: the same words elsewhere in the document are no reason to
+	// refuse a write-back into a document that has not moved.
+	const before = "key=a=1\n"
+	const picked = "a=1"
+	const after = "\nagain a=1\n"
+	tab := newPanelTab(t, before+picked+after)
+	start := len(before)
+	tab.state.Select(start, start+len(picked))
+
+	input, ok := tab.selectedInput()
+	if !ok {
+		t.Fatal("the selection was not read")
+	}
+	if input.text != picked {
+		t.Fatalf("captured %q, want %q", input.text, picked)
+	}
+	tab.openPanel(panelURL, input)
+	tab.applyURL("a=2")
+
+	want := before + "a=2" + after
+	if got := tab.Text(); got != want {
+		t.Fatalf("text = %q, want %q", got, want)
+	}
+	if tab.writeBackRefused {
+		t.Error("a write-back into the selection it came from was refused")
+	}
+}

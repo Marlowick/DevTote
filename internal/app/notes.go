@@ -1,10 +1,12 @@
 package app
 
 import (
+	"context"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -54,18 +56,26 @@ func (a *App) loadNotes() {
 		a.askForNotesFolder()
 		return
 	}
+	if a.notesDir() == dir {
+		// The folder named is the one already held, or being read: reading
+		// it again would be two reads of one folder, and a second answer
+		// over the first.
+		return
+	}
 	// The tutorials ship inside the app and are not written here: a folder
 	// of one's own notes holds only one's own notes. Guides an earlier
 	// release seeded are taken out, unless they were edited.
 	if removed := notes.RemoveSamples(dir); removed > 0 {
 		log.Printf("app: removed %d seeded sample notes from %s", removed, dir)
 	}
-	a.notes = a.readNotes(dir)
-	if a.notebook != nil {
-		// The window knows where the notes are only now; give a notebook
-		// opened while the window was starting its folder.
-		a.prepareNotebook(a.notebook)
-	}
+	a.readNotesAsync(dir, func(ix *notes.Index) {
+		a.afterIndex(ix)
+		if a.notebook != nil {
+			// The window knows where the notes are only now; give a
+			// notebook opened while the window was starting its folder.
+			a.prepareNotebook(a.notebook)
+		}
+	})
 }
 
 // notesFolderChosen returns the notes folder the person chose, empty when
@@ -77,12 +87,29 @@ func (a *App) notesFolderChosen() string {
 	if a.store == nil {
 		return ""
 	}
-	return a.notesDirSetting(a.store.Data())
+	if data := a.store.Data(); data.NotesDir != "" {
+		return a.notesDirSetting(data)
+	}
+	// A folder the last answer chose, before it was applied to the window:
+	// a second press during the same exchange reads the same folder rather
+	// than asking for one again.
+	return a.opts.NotesDir
 }
 
 // askForNotesFolder asks where notes should live, before anything reads a
 // folder: the answer is kept in the settings, and the notes are read from it.
-func (a *App) askForNotesFolder() {
+func (a *App) askForNotesFolder() { a.askForNotesFolderThen(nil) }
+
+// askForNotesFolderThen asks for the folder, and runs then once one is
+// chosen: the action that needed a folder is the answer's continuation, so
+// that a first New Note opens its note rather than an empty notebook.
+//
+// A request while one is open joins it instead of opening a second dialog,
+// and the action is kept once rather than queued per press.
+func (a *App) askForNotesFolderThen(then func()) {
+	if then != nil {
+		a.afterNotesFolder = then
+	}
 	if a.askingNotesFolder {
 		return
 	}
@@ -104,31 +131,113 @@ func (a *App) askForNotesFolder() {
 		})
 		a.reload(func() {
 			a.askingNotesFolder = false
+			// Read at once, before anything else can clear it: a window
+			// without a view runs the update here, not later.
+			then := a.afterNotesFolder
+			defer func() { a.afterNotesFolder = nil }()
 			if err != nil {
 				a.toastError(l10n.Tf("notes.chooseFolderFailed", map[string]any{"error": err.Error()}))
 				return
 			}
 			if len(paths) == 0 || paths[0] == "" {
 				// Cancelled: the notes stay unread, and the next attempt
-				// asks again rather than reading a folder nobody chose.
+				// asks again rather than reading a folder nobody chose. The
+				// action that asked waits for a folder instead of running
+				// against none.
 				return
 			}
-			if a.setNotesDir(paths[0], true) {
-				a.loadNotes()
+			// setNotesDir reads the folder, off the frame, and the action
+			// that needed it runs once that read has landed: a note is
+			// made in a folder whose notes are known, not beside a read
+			// still running. What waits is registered first, so that it
+			// runs even where the answer lands at once.
+			if then != nil {
+				a.afterRead(then)
 			}
+			a.setNotesDir(paths[0], true)
 		})
 	}()
 }
 
-// readNotes reads dir, and reports what went wrong without failing: a notes
-// directory that cannot be read still leaves the app usable, with none.
-func (a *App) readNotes(dir string) *notes.Index {
-	ix, err := notes.Load(dir)
-	if err != nil {
-		log.Printf("app: reading notes in %s: %v", dir, err)
+// readNotesAsync reads dir off the frame, and calls then on the UI thread
+// once it is indexed. A directory of thousands of notes takes longer than a
+// frame to read, and reading it where the window draws would freeze the
+// window until it is done; what it read before another read began is thrown
+// away, so that a reindex while one runs leaves the newer answer.
+func (a *App) readNotesAsync(dir string, then func(ix *notes.Index)) {
+	a.noteReads++
+	gen := a.noteReads
+	parent := a.lifetime
+	if parent == nil {
+		// No window opened the app, as in a test: the read ends with
+		// the call.
+		parent = context.Background()
 	}
-	a.notePaths = make(map[string]notes.Note, ix.Len())
-	return ix
+	ctx, cancel := context.WithCancel(parent)
+	// The read before this one is told to stop: its answer would be older
+	// than the one this read will give.
+	if a.noteCancel != nil {
+		a.noteCancel()
+	}
+	a.noteCancel = cancel
+	a.beginNoteRead()
+	go func() {
+		if ctx.Err() != nil {
+			// Stopped before it began, by the read that replaced it: no
+			// answer is coming, and the one counting on it waits no more.
+			a.endNoteRead()
+			return
+		}
+		ix, err := notes.LoadContext(ctx, dir)
+		if ctx.Err() != nil {
+			// Stopped, by the read that replaced it or by the window
+			// closing: what it gathered is thrown away, and the read that
+			// stopped it counts for itself.
+			a.endNoteRead()
+			return
+		}
+		if err != nil {
+			log.Printf("app: reading notes in %s: %v", dir, err)
+		}
+		a.reload(func() {
+			if gen != a.noteReads {
+				// A newer read replaced this one, and has its own answer
+				// on the way: this one's is thrown away.
+				a.endNoteRead()
+				return
+			}
+			a.notePaths = make(map[string]notes.Note, ix.Len())
+			if then != nil {
+				then(ix)
+			}
+			a.runPendingReads()
+			// Ended last: a test waiting on the count sees everything the
+			// answer did before it sees the read finished. A last breath
+			// lets a goroutine that ran a test's own work leave before the
+			// test reads what it changed.
+			time.Sleep(reloadSettle)
+			a.endNoteRead()
+		})
+	}()
+}
+
+// afterRead queues fn to run as the read of the notes folder lands, or at
+// once when none is running.
+func (a *App) afterRead(fn func()) {
+	a.readsMu.Lock()
+	a.pendingReads = append(a.pendingReads, fn)
+	a.readsMu.Unlock()
+}
+
+// runPendingReads runs what waited for the notes, in the order it waited.
+func (a *App) runPendingReads() {
+	a.readsMu.Lock()
+	pending := a.pendingReads
+	a.pendingReads = nil
+	a.readsMu.Unlock()
+	for _, fn := range pending {
+		fn()
+	}
 }
 
 // reindex reads the notes directory again, as after adding a file outside
@@ -138,8 +247,10 @@ func (a *App) reindex() {
 	if a.notes != nil {
 		dir = a.notes.Dir
 	}
-	a.notes = a.readNotes(dir)
-	a.toast(l10n.Tf("notes.reindexed", map[string]any{"folder": dir}))
+	a.readNotesAsync(dir, func(ix *notes.Index) {
+		a.afterIndex(ix)
+		a.toast(l10n.Tf("notes.reindexed", map[string]any{"folder": dir}))
+	})
 }
 
 // refreshNotes reads the notes directory again without saying so: a save
@@ -149,10 +260,19 @@ func (a *App) refreshNotes() {
 	if a.notes == nil {
 		return
 	}
-	a.notes = a.readNotes(a.notes.Dir)
+	a.readNotesAsync(a.notes.Dir, a.afterIndex)
+}
+
+// afterIndex takes a freshly read index: the tutorials are searched beside
+// the notes, and what the palette lists is what the new index holds.
+func (a *App) afterIndex(ix *notes.Index) {
+	a.notesMu.Lock()
+	a.notes = a.withGuides(ix)
+	a.notesMu.Unlock()
 	if a.noteSearch.Open {
 		a.refreshNoteItems(a.noteSearch.Query)
 	}
+	a.draw()
 }
 
 // canDeleteNote reports whether the notebook is shown and holds a note to
@@ -243,6 +363,8 @@ func (a *App) deleteNote(req notes.DeleteRequest) {
 
 // notesDir returns the directory the notes live in.
 func (a *App) notesDir() string {
+	a.notesMu.RLock()
+	defer a.notesMu.RUnlock()
 	if a.notes != nil {
 		return a.notes.Dir
 	}
@@ -251,7 +373,18 @@ func (a *App) notesDir() string {
 
 // newNote opens a note whose source is edited in the notebook. Saving it
 // writes the file and shows the note as a card at the top.
+//
+// A first run has no notes folder yet. There is nowhere to write a note
+// until one is chosen, so asking is the action, and making the note is what
+// happens once the answer is a folder — not before, which would open an
+// empty notebook and fail on a note with no folder to put it in.
 func (a *App) newNote() {
+	// A notebook already open names the folder, even before the window has
+	// read the settings: there is one to write into.
+	if a.notebookTab() == nil && a.notesFolderChosen() == "" {
+		a.askForNotesFolderThen(a.newNote)
+		return
+	}
 	if a.notes == nil {
 		a.loadNotes()
 	}
@@ -462,10 +595,29 @@ func (a *App) showNote(note notes.Note) {
 // deletion flow, whether the palette opened it or the Notes tool did.
 func (a *App) prepareNotebook(nb *notes.Notebook) {
 	nb.SetReload(a.reload)
-	nb.SetIndex(func() *notes.Index { return a.notes })
+	nb.SetIndex(func() *notes.Index {
+		// The index is replaced as the folder is read again, off the frame.
+		a.notesMu.RLock()
+		defer a.notesMu.RUnlock()
+		return a.notes
+	})
 	nb.SetAfter(a.reload)
 	nb.SetDelete(a.deleteNote)
 	nb.SetSaved(a.refreshNotes)
+	// A note draws a fenced diagram only once its reader allowed it: the
+	// question is the note's, and the answer holds for its tab. A card read
+	// from the notes folder is the person's own note, and asks nothing.
+	nb.SetCardTrust(a.attachNoteCardTrust)
+}
+
+// attachNoteCardTrust gives a card the app's question about drawing its
+// note's diagrams, and its answer, which holds for that card's note.
+func (a *App) attachNoteCardTrust(e *notes.Editor) {
+	e.SetTrustPrompt(func(ask func(bool), languages []string) {
+		a.trustAsk = ask
+		a.trustTab = nil
+		a.trustLanguages = languages
+	}, a.draw)
 }
 
 // notebookTab returns the notebook the app opened, nil when none is open.

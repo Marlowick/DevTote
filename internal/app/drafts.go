@@ -96,13 +96,33 @@ func (a *App) saveDraft(e *editorTool.Tab) {
 	}
 }
 
-// dropDraft forgets the draft of a document that was saved.
+// dropDraft forgets the draft of a file that was saved. An untitled tab
+// keeps its own, under the key of its ID: nothing about the save tells whose
+// it was, so it stays until the tab closes clean or the draft is spent.
 func (a *App) dropDraft(path string) {
+	dir := a.draftsDir()
+	if dir == "" || path == "" {
+		return
+	}
+	_ = os.Remove(filepath.Join(dir, draftKey(path, 0)+".json"))
+}
+
+// dropDraftOf forgets the draft of a tab that was saved: the one of the file
+// it now has, and the one it had under the name it had before a Save As
+// moved it. A tab whose text is still unsaved keeps nothing to restore, so
+// an empty document does not keep its draft either.
+func (a *App) dropDraftOf(e *editorTool.Tab) {
+	if e == nil {
+		return
+	}
 	dir := a.draftsDir()
 	if dir == "" {
 		return
 	}
-	_ = os.Remove(filepath.Join(dir, draftKey(path, 0)+".json"))
+	if path := e.Location(); path != "" {
+		_ = os.Remove(filepath.Join(dir, draftKey(path, 0)+".json"))
+	}
+	_ = os.Remove(filepath.Join(dir, draftKey("", e.ID())+".json"))
 }
 
 // saveDirtyDrafts writes a draft for every open editor with unsaved
@@ -165,36 +185,12 @@ func (a *App) drafts() []draft {
 	return out
 }
 
-// restoreDrafts reopens what was left unsaved, as a tab marked dirty. It
-// runs once, after the workspace is restored: the file's own text is read
-// from disk, and the draft is laid over it as an edit, so the person sees
-// what they typed and saving writes it.
-func (a *App) restoreDrafts() {
-	restored := 0
-	for _, d := range a.drafts() {
-		if d.Path == "" {
-			if !a.restoreUntitledDraft(d) {
-				continue
-			}
-			_ = os.Remove(d.source)
-			restored++
-			continue
-		}
-		if !a.openPathQuietly(d.Path, d.Mode) {
-			continue
-		}
-		e, ok := a.ws.Current().(*editorTool.Tab)
-		if !ok {
-			continue
-		}
-		if e.Text() != d.Text {
-			e.SetText(d.Text)
-		}
-		restored++
-	}
-	a.draftPrompt(restored)
-}
+// restoreDrafts reopens what was left unsaved on its own, without the
+// workspace snapshot: a recovery that keeps only the words.
+func (a *App) restoreDrafts() { a.restoreSession() }
 
+// restoreUntitledDraft reopens a new document whose words were never saved,
+// from the draft it was left in.
 func (a *App) restoreUntitledDraft(d draft) bool {
 	name := d.Tool
 	if name == "" {

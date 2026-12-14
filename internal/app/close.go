@@ -50,6 +50,12 @@ func (a *App) windowClosed() {
 	// as a draft beside the file rather than lost with the window.
 	a.saveDirtyDrafts()
 	a.saveWorkspace()
+	// A read of the notes folder still running stops with the window: its
+	// answer has no window left to land in.
+	if a.noteCancel != nil {
+		a.noteCancel()
+		a.noteCancel = nil
+	}
 	a.allowWindowClose = false
 	a.quitRequested = false
 	a.sessionEnding = false

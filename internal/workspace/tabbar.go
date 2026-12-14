@@ -43,6 +43,10 @@ type BarStyles struct {
 	// MaxActions is how many actions the bar shows before it folds the rest
 	// into a menu, 3 when 0.
 	MaxActions int
+	// ContextMenu fills the menu a right click on a tab opens, told which
+	// tab was pressed; nil leaves the tabs without one. The app supplies
+	// it, for the same reason as Icon: the bar knows no action of its own.
+	ContextMenu func(c *ui.Context, m *ui.Menu, index int)
 }
 
 func (s BarStyles) closeGlyph() string {
@@ -212,7 +216,9 @@ func Bar(c *ui.Context, w *Workspace, s *BarState, styles BarStyles) BarInput {
 				shown = shown[:limit]
 			}
 			for _, it := range shown {
-				styles.Action(c, it)
+				if styles.Action != nil {
+					styles.Action(c, it)
+				}
 			}
 			if len(more) > 0 && styles.More != nil {
 				styles.More(c, more)
@@ -291,6 +297,15 @@ func tabItem(c *ui.Context, tabs ui.TabsParts, w *Workspace, s *BarState, i int,
 		// one: the title keeps the name the document has.
 		if saver, ok := tab.(Saver); ok && saver.Dirty() {
 			ui.Icon(c, icons.Dirty).Size(7, 7).Shrink(0).TextColor(t.Accent)
+		}
+		if styles.ContextMenu != nil {
+			// The tab offers what is done to it where it is, as an editor's
+			// tab does: right-clicking the row opens it on this tab, which
+			// the bar reports so that the page can choose it first.
+			item.PopoverMenu(func(m *ui.Menu) {
+				in.MenuAt = i
+				styles.ContextMenu(c, m, i)
+			})
 		}
 		if styles.ShowClose {
 			closeClicked = closeButton(c, styles, tab, i, in, on)

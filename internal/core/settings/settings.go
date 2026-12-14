@@ -45,8 +45,9 @@ type Settings struct {
 	// Empty follows the platform's system sans.
 	Font string `json:"font,omitempty"`
 	// NotesDir is where notes are read and new notes are written. Empty
-	// uses Documents/Notes. Changing it switches the notebook's source;
-	// existing files are never moved automatically.
+	// asks the person for a folder the first time notes are used, suggesting
+	// Documents/Notes. Changing it switches the notebook's source; existing
+	// files are never moved automatically.
 	NotesDir string `json:"notesDir,omitempty"`
 }
 
@@ -145,58 +146,58 @@ func copyMap(m map[string]string) map[string]string {
 
 // RememberFilter puts a jq filter at the front of the list, once: a filter
 // run twice is one entry, moved up.
-func (s *Store) RememberFilter(filter string) {
+func (s *Store) RememberFilter(filter string) error {
 	s.mu.Lock()
 	s.data.JQFilters = remember(s.data.JQFilters, filter)
 	data := s.data
 	s.mu.Unlock()
-	s.save(data)
+	return s.persist(data)
 }
 
 // RememberRegexFilter puts a regular expression at the front of its own
 // history, newest first and once only.
-func (s *Store) RememberRegexFilter(entry RegexFilter) {
+func (s *Store) RememberRegexFilter(entry RegexFilter) error {
 	if entry.Expr == "" {
-		return
+		return nil
 	}
 	s.mu.Lock()
 	s.data.RegexFilters = rememberRegex(s.data.RegexFilters, entry)
 	data := s.data
 	s.mu.Unlock()
-	s.save(data)
+	return s.persist(data)
 }
 
 // SetRegexRecipes replaces the regular expressions kept at hand.
-func (s *Store) SetRegexRecipes(recipes []RegexRecipe) {
+func (s *Store) SetRegexRecipes(recipes []RegexRecipe) error {
 	s.mu.Lock()
 	s.data.RegexRecipes = append([]RegexRecipe(nil), recipes...)
 	data := s.data
 	s.mu.Unlock()
-	s.save(data)
+	return s.persist(data)
 }
 
 // SetTheme remembers the appearance chosen in the View menu.
-func (s *Store) SetTheme(theme string) {
+func (s *Store) SetTheme(theme string) error {
 	s.mu.Lock()
 	s.data.Theme = theme
 	data := s.data
 	s.mu.Unlock()
-	s.save(data)
+	return s.persist(data)
 }
 
 // SetFont remembers the interface and Markdown family; empty means the
 // platform's system sans.
-func (s *Store) SetFont(font string) {
+func (s *Store) SetFont(font string) error {
 	s.mu.Lock()
 	s.data.Font = font
 	data := s.data
 	s.mu.Unlock()
-	s.save(data)
+	return s.persist(data)
 }
 
 // ForgetFile takes a path out of the recent list, as a menu does when the
 // file is gone or the person says so.
-func (s *Store) ForgetFile(path string) {
+func (s *Store) ForgetFile(path string) error {
 	s.mu.Lock()
 	files := make([]string, 0, len(s.data.Files))
 	for _, kept := range s.data.Files {
@@ -207,26 +208,26 @@ func (s *Store) ForgetFile(path string) {
 	s.data.Files = files
 	data := s.data
 	s.mu.Unlock()
-	s.save(data)
+	return s.persist(data)
 }
 
 // RememberFile puts a path at the front of the files opened, once.
-func (s *Store) RememberFile(path string) {
+func (s *Store) RememberFile(path string) error {
 	s.mu.Lock()
 	s.data.Files = remember(s.data.Files, path)
 	data := s.data
 	s.mu.Unlock()
-	s.save(data)
+	return s.persist(data)
 }
 
 // SetRecipes replaces the filters kept at hand, and writes them: what a
 // person set by editing the file, the app then keeps.
-func (s *Store) SetRecipes(recipes []Recipe) {
+func (s *Store) SetRecipes(recipes []Recipe) error {
 	s.mu.Lock()
 	s.data.JQRecipes = append([]Recipe(nil), recipes...)
 	data := s.data
 	s.mu.Unlock()
-	s.save(data)
+	return s.persist(data)
 }
 
 // Reload reads the file again. A failed read or decode keeps the current
@@ -253,27 +254,39 @@ func (s *Store) Reload() (Settings, error) {
 	return s.dataCopy(), err
 }
 
-// SetNotesDir remembers the notes folder. Empty restores Documents/Notes;
-// changing the folder switches what the notebook reads, without moving any
-// files between folders.
-func (s *Store) SetNotesDir(dir string) {
+// SetNotesDir remembers the notes folder. Empty asks for one again the next
+// time notes are used; changing the folder switches what the notebook reads,
+// without moving any files between folders.
+func (s *Store) SetNotesDir(dir string) error {
 	s.mu.Lock()
 	s.data.NotesDir = dir
 	data := s.data
 	s.mu.Unlock()
-	s.save(data)
+	return s.persist(data)
 }
 
 // Path returns where the settings are kept, for a menu that shows the file
 // in the file manager.
 func (s *Store) Path() string { return s.path }
 
-// Forget clears what is remembered: the menu's Clear Recent.
-func (s *Store) Forget() {
+// Forget clears everything the settings hold: the file's own Reset.
+func (s *Store) Forget() error {
 	s.mu.Lock()
 	s.data = Settings{}
 	s.mu.Unlock()
-	s.save(Settings{})
+	return s.persist(Settings{})
+}
+
+// ClearRecentFiles forgets the files opened, and nothing else: the menu's
+// Clear Recent says what it does, and a person clearing a list of file names
+// does not expect to lose their theme, their notes folder and their recipes
+// with it.
+func (s *Store) ClearRecentFiles() error {
+	s.mu.Lock()
+	s.data.Files = nil
+	data := s.data
+	s.mu.Unlock()
+	return s.persist(data)
 }
 
 // rememberRegex puts entry first in list, once by expression and flags,
@@ -312,19 +325,25 @@ func remember(list []string, v string) []string {
 
 // save writes the settings whole, through a temporary file that replaces
 // the old one: a write that fails leaves the file as it was.
-func (s *Store) save(data Settings) {
+// persist writes data, the whole of the settings, atomically — a write that
+// fails leaves the file before it — and reports why it could not. The caller
+// keeps what it changed in memory either way: the change is the person's,
+// and a file that could not be written is reported rather than undone, so
+// that a second attempt has something to write.
+func (s *Store) persist(data Settings) error {
 	if s.path == "" {
-		return
+		return nil
 	}
 	body, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
-		return
+		return fmt.Errorf("encode settings: %w", err)
 	}
 	dir := filepath.Dir(s.path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return
+		return fmt.Errorf("make settings directory: %w", err)
 	}
 	if err := fileio.WriteFileAtomic(s.path, append(body, '\n'), 0o600); err != nil {
-		return
+		return fmt.Errorf("write settings %q: %w", s.path, err)
 	}
+	return nil
 }

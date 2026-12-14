@@ -42,6 +42,14 @@ func (t *Tab) Changed() bool {
 	return info.Size() != t.disk.size || info.ModTime().UnixNano() != t.disk.modTime
 }
 
+// AcceptDisk takes the file as it is on disk as the version the tab knows,
+// without reading it: keeping the tab's text and comparing the two both mean
+// "I have seen this change", and neither is a reason to ask again. A file
+// that changes once more is a new question, which is what the copy records.
+func (t *Tab) AcceptDisk() {
+	t.rememberDisk()
+}
+
 // Reload reads the file again, discarding what the tab holds, and reports
 // what went wrong when it cannot.
 func (t *Tab) Reload() error {

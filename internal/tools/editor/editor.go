@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -194,6 +195,12 @@ type Tab struct {
 	diags       []uieditor.Diagnostic
 	diagText    string
 	diagVersion uint64
+	// trustText is the text the diagrams were allowed for: changing it takes
+	// the answer back, and trustAsk is how the question is put.
+	trustText string
+	trustAsk  func(ask func(bool), languages []string)
+	// notesFolder is the person's notes folder, whose files need no asking.
+	notesFolder string
 
 	// split shows the Markdown source and its rendering side by side, with
 	// splitShare the part of the tab the source takes. previewScroll and
@@ -399,6 +406,68 @@ func (t *Tab) Close() error {
 	return nil
 }
 
+// SetNotesFolder names the folder whose Markdown files are the person's own
+// notes: a file read from it draws its diagrams without asking, since the
+// words are theirs.
+func (t *Tab) SetNotesFolder(dir string) {
+	t.notesFolder = dir
+	// A document already open from that folder is the person's own, which
+	// needs no question: it was opened before the folder was known.
+	if t.diagrams != nil && t.path != "" && within(t.path, dir) {
+		t.diagrams.TrustOwn()
+	}
+}
+
+// within reports whether path is dir or under it.
+func within(path, dir string) bool {
+	path, dir = filepath.Clean(path), filepath.Clean(dir)
+	if dir == "" || dir == "." {
+		return false
+	}
+	return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
+}
+
+// SetTrustPrompt gives the tab the way to ask whether this document's fenced
+// diagrams may be drawn, and the way to say that the answer changed.
+//
+// A diagram is drawn by a program on this computer, turning text that may
+// have come from anyone into an invocation: the question is asked once per
+// document, where the diagram is, and the note is source until it is
+// answered.
+func (t *Tab) SetTrustPrompt(prompt func(ask func(bool), languages []string), changed func()) {
+	if t.diagrams == nil {
+		return
+	}
+	t.trustAsk = prompt
+	t.diagrams.SetTrustPrompt(func(answer func(bool)) {
+		prompt(func(trusted bool) { answer(trusted) }, t.askedDiagramLanguages())
+	}, changed)
+}
+
+// askedDiagramLanguages names the diagrams the question is about, which the
+// cache knows as the kind of the block that asked.
+func (t *Tab) askedDiagramLanguages() []string {
+	if t.diagrams == nil {
+		return nil
+	}
+	if lang := string(t.diagrams.AskedLanguage()); lang != "" {
+		return []string{lang}
+	}
+	return nil
+}
+
+// TrustDiagrams records the answer for this document's diagrams.
+func (t *Tab) TrustDiagrams(trusted bool) {
+	if t.diagrams != nil {
+		t.diagrams.Trust(trusted)
+	}
+}
+
+// DiagramsTrusted reports whether this document's diagrams may be drawn.
+func (t *Tab) DiagramsTrusted() bool {
+	return t.diagrams != nil && t.diagrams.Trusted()
+}
+
 // SetNotice gives the tab the way to say something about a write-back,
 // which the app shows over the window.
 func (t *Tab) SetNotice(fn func(string)) { t.notice = fn }
@@ -435,6 +504,32 @@ func (t *Tab) View(c *ui.Context) {
 	t.applyTheme(c.Theme())
 	t.diagnoseJSON()
 	t.advanceJQ()
+	// A note whose words changed is a note nobody answered for: its
+	// diagrams are source again until they are allowed once more. Only an
+	// allowed note is answered for at all, so a note left as source asks
+	// nothing as it is typed in.
+	if t.diagrams != nil {
+		// A Markdown file read from the notes folder is the person's own
+		// note: its diagrams draw without asking, as the notebook's cards
+		// do.
+		if t.notesFolder != "" && t.path != "" && within(t.path, t.notesFolder) {
+			t.diagrams.TrustOwn()
+		}
+		text := t.buf.String()
+		if text != t.trustText {
+			// The renderers of the text that was allowed are stopped here,
+			// in the frame the new text is laid out, rather than waiting
+			// for one of them to come back: a cancelled renderer asks for
+			// no frame, and the note would draw with its old answer.
+			if t.diagrams.Trusted() {
+				t.diagrams.Revoke()
+			}
+			// A new text is a new cache: its blocks were keyed by the old
+			// source, and their pictures are of words that are gone.
+			t.diagrams.Reset()
+			t.trustText = text
+		}
+	}
 	switch {
 	case t.panel != panelNone:
 		t.viewPanel(c)

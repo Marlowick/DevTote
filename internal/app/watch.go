@@ -58,6 +58,16 @@ type editorTabWithPath struct {
 // again, keep what the tab holds, or compare the two.
 func (a *App) askFileChanged(path string) {
 	win := a.win
+	// A tab with unsaved words must not lose them to a Return: Reload is the
+	// default only when there is nothing in the tab that the disk lacks.
+	dirty := false
+	if e := a.editorWithPath(path); e != nil {
+		dirty = e.Dirty()
+	}
+	def, cancel := 0, 1
+	if dirty {
+		def = 1
+	}
 	go func() {
 		result, err := a.message(mygo.MessageOptions{
 			Parent:        win,
@@ -66,8 +76,8 @@ func (a *App) askFileChanged(path string) {
 			Message:       l10n.Tf("app.fileChangedMessage", map[string]any{"path": path}),
 			Detail:        l10n.T("app.fileChangedDetail"),
 			Buttons:       []string{l10n.T("app.fileChangedReload"), l10n.T("app.fileChangedKeep"), l10n.T("app.fileChangedCompare")},
-			DefaultButton: 0,
-			CancelButton:  1,
+			DefaultButton: def,
+			CancelButton:  cancel,
 		})
 		a.reload(func() {
 			delete(a.askingAbout, path)
@@ -96,8 +106,11 @@ func (a *App) applyFileChoice(path string, button int) {
 	case 2:
 		a.openCompareWithDisk(e, path)
 	}
-	// Keeping the tab's text is the default: nothing to do, and the
-	// question is asked again only if the file changes again.
+	// Whatever was answered, this version of the file is now seen: keeping
+	// the tab's text or comparing the two does not adopt the disk, but it
+	// does settle the question. Without this the tab is still "changed" on
+	// the next check, and asks again about a change already answered.
+	e.AcceptDisk()
 }
 
 // editorWithPath returns the open editor of a file, if it is still open.

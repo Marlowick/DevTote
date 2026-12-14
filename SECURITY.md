@@ -9,10 +9,16 @@ runs with DevTote's operating-system permissions.
 
 - Opening, editing, parsing, and previewing ordinary text does not run a
   document as code.
-- A fenced Mermaid or PlantUML block renders when it scrolls into view, so
-  opening or scrolling an untrusted note can start the local renderer with
-  the note's source. Read the source before opening a note you do not trust;
-  changing the source renders the new source when it is in view.
+- A fenced Mermaid or PlantUML block of a file from outside the notes folder
+  draws only after you allow it for that note: opening it shows the fence as
+  source, and the program starts once you press **Allow this note's
+  diagrams**. The answer is the document's, asked once per note and again when
+  its words change, so such a file runs nothing just by being opened or
+  scrolled.
+- Notes read from your notes folder draw their diagrams without asking: the
+  text is your own, written and kept here, and being questioned about every
+  note you open would be questioning your own work. A tutorial bundled with
+  the app, and a file opened from elsewhere, are asked about.
 - The dedicated Mermaid, PlantUML, QR, and jq panels run only when their Run
   action is used. Closing their tab cancels the associated work.
 - The curl panel sends a request only after **Send**. It is an HTTP client,

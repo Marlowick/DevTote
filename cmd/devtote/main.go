@@ -28,7 +28,7 @@ const appName = "DevTote"
 
 // version is what the About window shows, kept in step with the version in
 // mygo.json that names the bundle.
-const version = "0.2.0"
+const version = "0.2.1"
 
 func main() {
 	command := cli.Read(os.Args[1:], os.Stdin, version)

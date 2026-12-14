@@ -3,6 +3,7 @@ package settings
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -137,5 +138,53 @@ func TestFontRoundTrip(t *testing.T) {
 	reopened := Open(path)
 	if got := reopened.Data().Font; got != "Inter" {
 		t.Fatalf("reopened font = %q", got)
+	}
+}
+
+func TestClearRecentFilesKeepsEveryOtherSetting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	store := Open(path)
+	store.SetTheme("dark")
+	store.SetNotesDir("/notes")
+	store.RememberFile("/tmp/a.txt")
+	store.RememberFile("/tmp/b.txt")
+	before := store.Data()
+	if len(before.Files) != 2 {
+		t.Fatalf("files = %v, want the two opened", before.Files)
+	}
+
+	store.ClearRecentFiles()
+	after := store.Data()
+	if len(after.Files) != 0 {
+		t.Errorf("files = %v, want the list cleared", after.Files)
+	}
+	// Everything else is what it was, in memory and on disk: the item that
+	// clears a list of names clears nothing else.
+	before.Files = nil
+	if !reflect.DeepEqual(before, after) {
+		t.Errorf("clearing the recent files changed other settings:\nbefore %+v\nafter  %+v", before, after)
+	}
+	reread := Open(path).Data()
+	reread.Files = nil
+	if !reflect.DeepEqual(before, reread) {
+		t.Errorf("the file kept something else:\nwant %+v\ngot  %+v", before, reread)
+	}
+}
+
+func TestAFailedWriteIsReported(t *testing.T) {
+	// A directory where the file goes: the settings can be changed in
+	// memory, and every write fails. The change stays, so a later attempt
+	// has something to write, and the failure is what the caller reports.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store := Open(path)
+	if err := store.SetTheme("dark"); err == nil {
+		t.Fatal("a write that could not happen reported success")
+	}
+	if got := store.Data().Theme; got != "dark" {
+		t.Errorf("theme = %q, want the change kept in memory", got)
 	}
 }

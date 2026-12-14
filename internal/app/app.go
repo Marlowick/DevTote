@@ -5,8 +5,10 @@
 package app
 
 import (
+	"context"
 	"log"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -137,9 +139,47 @@ type App struct {
 	// size. It is the frame's zoom (c.SetZoom), kept here so that the status
 	// line can offer − and + against it.
 	zoomLevel float32
+	// lifetime ends with the window: what reads on a goroutine of its own
+	// stops when the app does.
+	lifetime context.Context
+	// noteReads counts the reads of the notes folder, so that the answer of
+	// an older one is not used over a newer one; noteCancel stops the read
+	// that is running, when another begins.
+	noteReads  int
+	noteCancel context.CancelFunc
+	// noteReading counts the answers still to be applied: nothing reads the
+	// notes when it is zero.
+	noteReading int
+	// notesMu guards the index the app holds: a read of the folder lands
+	// on the goroutine that answers it, and a frame reads it meanwhile.
+	notesMu sync.RWMutex
+	// trustAsk is the question an editor put up about drawing its note's
+	// diagrams, answered by diagramTrustView; trustTab is the editor that
+	// asked.
+	trustAsk       func(bool)
+	trustTab       *editorTool.Tab
+	trustLanguages []string
+	// readsMu guards the queue of what waits for a read, which a test's
+	// goroutine may see land while the test is still queueing.
+	readsMu sync.Mutex
+	// pendingReads holds what waited for the notes folder to be read, to run
+	// as the answer lands: opening the notebook, making the first note.
+	pendingReads []func()
+	// noteReadingMu guards noteReading alone, which a test reads and the
+	// UI thread's answers write, beside uiMu rather than under it.
+	noteReadingMu sync.Mutex
+	// tabMenuTab is the tab whose context menu the bar last opened, so that
+	// its press is acted on once.
+	tabMenuTab int
+	// reloadInline runs what a background answer asks for where it lands,
+	// without a window to queue it on. It is set by tests, whose answers
+	// come back on another goroutine while the test waits.
+	reloadInline bool
 	// askingNotesFolder says a directory chooser for the notes folder is
-	// open, so that a second request does not open another.
+	// open, so that a second request does not open another, and
+	// afterNotesFolder is what needed the folder, run once one is chosen.
 	askingNotesFolder bool
+	afterNotesFolder  func()
 	// noteSearch is the palette that searches the notes, opened over the
 	// command palette.
 	noteSearch noteSearchState
@@ -316,15 +356,15 @@ func (a *App) Run() error {
 		// follow, as every app of the desktop does.
 		a.followAppearance()
 		// The first tab opens once there is a window to draw it.
+		a.lifetime = context.Background()
 		a.installAppIcon()
 		a.watchOpenFiles()
 		a.watchDroppedFiles()
 		a.open(a.defaultTool)
-		a.restoreWorkspace()
-		// What was left unsaved is laid over the files the workspace
-		// restored, marked dirty, so that saving writes what the person
-		// typed rather than what was last on disk.
-		a.restoreDrafts()
+		// The files open, and what was left unsaved laid over them, in one
+		// pass: a draft names a file, and restoring the two apart opened
+		// the file twice.
+		a.restoreSession()
 		a.openStartup()
 		// The notes folder is read when the notebook is first opened or
 		// searched, not as the window starts: a session of JSON editing
@@ -441,11 +481,13 @@ func (a *App) applySettings() {
 		}
 		e.SetJQRecipes(recipesOf(data.JQRecipes))
 		e.SetJQHistory(data.JQFilters)
-		e.SetJQOnRun(func(filter string) { a.store.RememberFilter(filter) })
+		e.SetJQOnRun(func(filter string) { a.keepSettings(func() error { return a.store.RememberFilter(filter) }) })
 		e.SetRegexRecipes(regexRecipesOf(data.RegexRecipes))
 		e.SetRegexHistory(regexHistoryOf(data.RegexFilters))
 		e.SetRegexOnRun(func(entry regexpanel.Entry) {
-			a.store.RememberRegexFilter(settings.RegexFilter{Expr: entry.Expr, Flags: entry.Flags.String()})
+			a.keepSettings(func() error {
+				return a.store.RememberRegexFilter(settings.RegexFilter{Expr: entry.Expr, Flags: entry.Flags.String()})
+			})
 		})
 	}
 }
@@ -539,6 +581,7 @@ func (a *App) view(c *ui.Context) {
 	a.paletteView(c)
 	a.helpView(c)
 	a.aboutView(c)
+	a.trustNotice(c)
 	a.toastView(c)
 	// The open files are compared with the disk from the view, which is
 	// where a clock lives; a change made elsewhere asks what to do.
@@ -546,15 +589,33 @@ func (a *App) view(c *ui.Context) {
 
 }
 
-// barInput builds the tab bar and applies what the user asked of it.
-func (a *App) barInput(c *ui.Context) {
+// notesDirValue returns the notes folder the app remembers, without holding
+// the index's lock: an editor asks for it as it is given its trust.
+func (a *App) notesDirValue() string {
+	if a.opts.NotesDir != "" {
+		return a.opts.NotesDir
+	}
+	if a.store == nil {
+		return ""
+	}
+	return a.notesDirSetting(a.store.Data())
+}
+
+// barStyles returns how the tab bar is drawn: the look the options set, with
+// the app's own parts — the icons, the tab's shortcuts, and the menu a right
+// click on a tab opens — filled in.
+func (a *App) barStyles() workspace.BarStyles {
 	styles := a.opts.BarStyles
 	styles.Icon = a.tabIcon
-	// The tab shown's own shortcuts close the tab bar at the right, as an
-	// editor keeps its views there, rather than in the status line at the
-	// foot of the window.
 	styles.Action = a.statusAction
 	styles.More = a.tabActionsMore
+	// A right click on a tab opens what is done to it there: the bar draws
+	// the menu, the page fills it and chooses the tab it belongs to.
+	styles.ContextMenu = func(c *ui.Context, m *ui.Menu, index int) {
+		if items := a.tabMenuItems(index); items != nil {
+			items(c, m)
+		}
+	}
 	// The tab bar carries the tab's shortcuts, not its faults: a message
 	// belongs in the status line, where it has room for a whole sentence.
 	for _, it := range a.statusItems() {
@@ -562,7 +623,14 @@ func (a *App) barInput(c *ui.Context) {
 			styles.Actions = append(styles.Actions, it)
 		}
 	}
-	in := workspace.Bar(c, a.ws, a.bar, styles)
+	return styles
+}
+
+// barInput builds the tab bar and applies what the user asked of it. The tab
+// shown's own shortcuts close it at the right, as an editor keeps its views
+// there, rather than in the status line at the foot of the window.
+func (a *App) barInput(c *ui.Context) {
+	in := workspace.Bar(c, a.ws, a.bar, a.barStyles())
 	switch {
 	case in.Close:
 		a.closeAt(in.CloseAt)
@@ -573,13 +641,10 @@ func (a *App) barInput(c *ui.Context) {
 		// New does, rather than another tab of whatever was opened last.
 		a.newEditor()
 	}
-	if in.MenuAt >= 0 {
-		// A context menu is built by the widget that was right-clicked,
-		// so the bar reports the request and the page shows it: for now
-		// the request only chooses the tab it names.
-		if in.MenuAt < a.ws.Len() {
-			a.ws.SetActive(in.MenuAt)
-		}
+	if in.MenuAt >= 0 && in.MenuAt != a.tabMenuTab {
+		// The bar drew the menu of the tab it was pressed on; choosing that
+		// tab is the page's part, and happens once rather than every frame.
+		a.tabMenu(in.MenuAt)
 	}
 }
 
@@ -663,6 +728,16 @@ func (a *App) attach(tab workspace.Tab, d tool.Descriptor) {
 	if n, ok := tab.(interface{ SetNotice(func(string)) }); ok {
 		n.SetNotice(a.toast)
 	}
+	// A note draws a fenced diagram only once its reader allowed it: the
+	// question is the document's, and the answer holds for the tab. A file
+	// read from the notes folder is the person's own note, and is drawn
+	// without asking.
+	if e, ok := tab.(*editorTool.Tab); ok {
+		if dir := a.notesDirValue(); dir != "" {
+			e.SetNotesFolder(dir)
+		}
+		a.attachTrust(e)
+	}
 	if s, ok := tab.(interface{ SetAfter(func(func())) }); ok {
 		s.SetAfter(a.reload)
 	}
@@ -679,24 +754,66 @@ func (a *App) attach(tab workspace.Tab, d tool.Descriptor) {
 		e.SetJQRecipes(recipesOf(data.JQRecipes))
 		e.SetJQHistory(data.JQFilters)
 		e.SetJQOnRun(func(filter string) {
-			a.store.RememberFilter(filter)
+			a.keepSettings(func() error { return a.store.RememberFilter(filter) })
 		})
 		e.SetRegexRecipes(regexRecipesOf(data.RegexRecipes))
 		e.SetRegexHistory(regexHistoryOf(data.RegexFilters))
 		e.SetRegexOnRun(func(entry regexpanel.Entry) {
-			a.store.RememberRegexFilter(settings.RegexFilter{Expr: entry.Expr, Flags: entry.Flags.String()})
+			a.keepSettings(func() error {
+				return a.store.RememberRegexFilter(settings.RegexFilter{Expr: entry.Expr, Flags: entry.Flags.String()})
+			})
 		})
 	}
 }
 
 // reload runs fn on the UI thread and draws the window again. The tools'
 // goroutines call it when their work ends.
+// keepSettings writes a change to the settings and reports when the file
+// could not take it. Every write goes through here: a change that is only in
+// memory looks saved until the next run, which is the worst way to lose a
+// preference.
+func (a *App) keepSettings(apply func() error) {
+	if a.store == nil {
+		return
+	}
+	if err := apply(); err != nil {
+		a.toastError(l10n.Tf("settings.saveFailed", map[string]any{"error": err.Error()}))
+	}
+}
+
+// reloadSettle is how long work done for a window-less caller is left to
+// finish before the read that caused it is counted as done. It is zero in
+// the app, where a window queues the work on its own thread.
+const reloadSettle = 50 * time.Millisecond
+
 func (a *App) reload(fn func()) {
-	if a.win == nil {
+	if a.win == nil || a.reloadInline {
 		fn()
 		return
 	}
 	a.win.Update(fn)
+}
+
+// readingNotes returns how many answers from the notes folder are still to
+// be applied.
+func (a *App) readingNotes() int {
+	a.noteReadingMu.Lock()
+	defer a.noteReadingMu.Unlock()
+	return a.noteReading
+}
+
+// beginNoteRead records a read of the notes folder, and endNoteRead takes it
+// off again as its answer arrives.
+func (a *App) beginNoteRead() {
+	a.noteReadingMu.Lock()
+	a.noteReading++
+	a.noteReadingMu.Unlock()
+}
+
+func (a *App) endNoteRead() {
+	a.noteReadingMu.Lock()
+	a.noteReading--
+	a.noteReadingMu.Unlock()
 }
 
 // closeAt closes the tab at index i, asking first when it has unsaved

@@ -137,6 +137,8 @@ func (a *App) settingsNotes(c *ui.Context, t *ui.Theme) {
 
 // noteCount returns how many notes are indexed, for the page.
 func (a *App) noteCount() int {
+	a.notesMu.RLock()
+	defer a.notesMu.RUnlock()
 	if a.notes == nil {
 		return 0
 	}

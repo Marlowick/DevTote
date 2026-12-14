@@ -26,7 +26,11 @@ func TestTutorialsFollowTheInterfaceLanguage(t *testing.T) {
 			dir := t.TempDir()
 			a.store = settings.Open(filepath.Join(dir, "settings.json"))
 			a.setNotesDir(dir, true)
+			// The read the folder started lands before the notebook opens,
+			// so that one answer does not arrive over another.
+			readNotes(t, a)
 			a.openGuides()
+			readNotes(t, a)
 
 			nb, ok := a.ws.Current().(*notes.Notebook)
 			if !ok {
@@ -67,7 +71,9 @@ func TestGuidesAreSearchableByPinyin(t *testing.T) {
 	dir := t.TempDir()
 	a.store = settings.Open(filepath.Join(dir, "settings.json"))
 	a.setNotesDir(dir, true)
+	readNotes(t, a)
 	a.openGuides()
+	readNotes(t, a)
 
 	for _, query := range []string{"biji", "bj", "zhinan", "笔记"} {
 		a.openNotesSearch()
@@ -126,6 +132,7 @@ func TestStartupDoesNotTouchTheNotesFolder(t *testing.T) {
 		t.Fatal("the notes folder was not set")
 	}
 	a.loadNotes()
+	readNotes(t, a)
 	if a.notes == nil {
 		t.Fatal("the chosen notes folder was not read")
 	}

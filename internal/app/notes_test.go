@@ -78,6 +78,7 @@ func TestDeleteNoteConfirmsReferrersAndRemovesFile(t *testing.T) {
 	if nb.Has(bNote.Path) {
 		t.Error("the card was not taken out of the notebook")
 	}
+	readNotes(t, a)
 	if _, ok := a.notes.Find(bNote.Path); ok {
 		t.Error("the index still holds the deleted note")
 	}
@@ -129,6 +130,9 @@ func dirtyDeleteApp(t *testing.T) (*App, *notes.Notebook, *notes.Editor) {
 	nb.Append(note)
 	ed := nb.Editors()[0]
 	ed.SetText("# Note\n\nUnsaved edit.\n")
+	// The deletion reads the folder again, and an answer landing is work
+	// of its own: it is waited for before the test ends.
+	t.Cleanup(func() { readNotes(t, a) })
 	return a, nb, ed
 }
 
@@ -141,6 +145,7 @@ func TestDeletingDirtyNoteRefusesLaterSave(t *testing.T) {
 	a.deleteDone = func() { close(done) }
 	nb.DeleteTop()
 	<-done
+	readNotes(t, a)
 	if _, err := os.Stat(ed.Path()); !os.IsNotExist(err) {
 		t.Fatalf("the file was not removed: %v", err)
 	}

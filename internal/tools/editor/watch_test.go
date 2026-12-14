@@ -73,3 +73,50 @@ func newWatchTab(t *testing.T) *Tab {
 	t.Cleanup(func() { _ = tab.Close() })
 	return tab
 }
+
+func TestAnsweringAChangeSettlesIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.txt")
+	if err := os.WriteFile(path, []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tab := newWatchTab(t)
+	if err := tab.Load(path); err != nil {
+		t.Fatal(err)
+	}
+	tab.SetText("mine\n")
+
+	later := time.Now().Add(2 * time.Second)
+	if err := os.WriteFile(path, []byte("theirs\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if !tab.Changed() {
+		t.Fatal("an outside write was not noticed")
+	}
+	// Keeping the tab's text answers the question without adopting the
+	// disk: the question must not be asked again for the same version.
+	tab.AcceptDisk()
+	if tab.Changed() {
+		t.Fatal("a settled change is still reported, so the question repeats")
+	}
+	if got := tab.Text(); got != "mine\n" {
+		t.Errorf("text = %q, want the tab's own", got)
+	}
+	if !tab.Dirty() {
+		t.Error("settling a change discarded the tab's unsaved state")
+	}
+
+	// A second change is a new question.
+	later = later.Add(2 * time.Second)
+	if err := os.WriteFile(path, []byte("theirs again\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if !tab.Changed() {
+		t.Fatal("a later write was not noticed")
+	}
+}

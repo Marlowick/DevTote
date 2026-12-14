@@ -21,7 +21,9 @@ type workspaceSnapshot struct {
 	Version int `json:"version"`
 	// Tabs are the files that were open, in tab-bar order.
 	Tabs []tabSnapshot `json:"tabs,omitempty"`
-	// Active is the place of the tab shown.
+	// Active is the place of the tab shown. It counts the files of the
+	// snapshot, not the tabs a restore opens: a file that has gone, or one
+	// that shares a tab with its draft, would otherwise move it.
 	Active int `json:"active"`
 }
 
@@ -59,8 +61,8 @@ func (a *App) saveWorkspace() {
 	if path == "" {
 		return
 	}
-	snap := workspaceSnapshot{Version: workspaceVersion, Active: a.ws.Active()}
-	for _, tab := range a.ws.Tabs() {
+	snap := workspaceSnapshot{Version: workspaceVersion, Active: -1}
+	for i, tab := range a.ws.Tabs() {
 		entry := tabSnapshot{Tool: tabToolName(tab)}
 		if entry.Tool == "" {
 			continue
@@ -75,6 +77,11 @@ func (a *App) saveWorkspace() {
 		// remembered: an empty editor is what a restart opens anyway.
 		if entry.Path == "" {
 			continue
+		}
+		if i == a.ws.Active() {
+			// The tab shown, by the place it takes among the files
+			// remembered rather than among the tabs.
+			snap.Active = len(snap.Tabs)
 		}
 		snap.Tabs = append(snap.Tabs, entry)
 	}
@@ -92,32 +99,113 @@ func (a *App) saveWorkspace() {
 	}
 }
 
-// restoreWorkspace opens the files the last run had open, after the first
-// tab. A file that has gone is skipped rather than reported: a restart is
-// not the place to complain about a deleted file.
-func (a *App) restoreWorkspace() {
+// restoreSession puts the last run back: the files it had open, and the
+// words it left unsaved, in one pass.
+//
+// The two are read together because they name the same documents. Restoring
+// them one after the other opened a file with a draft twice — the version on
+// disk, then the draft — and set the active tab by an index that the draft
+// had already moved. Here each document is opened once, and the draft is
+// laid over it as an unsaved edit.
+//
+// A file that has gone is skipped rather than reported: a restart is not the
+// place to complain about a deleted file.
+func (a *App) restoreSession() {
 	snap, ok := a.readWorkspace()
-	if !ok || len(snap.Tabs) == 0 {
+	drafts := a.drafts()
+	if !ok && len(drafts) == 0 {
 		return
 	}
+	// The drafts of files that are still on disk, by path, newest first: a
+	// draft of a file that has gone is dropped rather than restored, since
+	// there is no document to save it back into.
+	withDraft := make(map[string]draft, len(drafts))
+	for _, d := range drafts {
+		if d.Path == "" {
+			continue
+		}
+		if _, err := os.Stat(d.Path); err != nil {
+			_ = os.Remove(d.source)
+			continue
+		}
+		if _, seen := withDraft[d.Path]; !seen {
+			withDraft[d.Path] = d
+		}
+	}
+	active := -1
 	opened := 0
 	for _, entry := range snap.Tabs {
 		if entry.Path == "" {
 			continue
 		}
 		if _, err := os.Stat(entry.Path); err != nil {
+			// It went since the draft above was checked.
 			continue
 		}
-		if a.openPathQuietly(entry.Path, entry.Mode) {
-			opened++
+		at := a.ws.Len()
+		var e *editorTool.Tab
+		if d, ok := withDraft[entry.Path]; ok {
+			e = a.restoreDrafted(entry.Path, entry.Mode, d)
+			delete(withDraft, entry.Path)
+		} else if a.openPathQuietly(entry.Path, entry.Mode) {
+			e, _ = a.ws.Current().(*editorTool.Tab)
+		}
+		if e == nil {
+			continue
+		}
+		if opened == snap.Active {
+			active = at
+		}
+		opened++
+	}
+	// A document with a draft but no tab in the snapshot: its tab was not
+	// one a restart remembers, and the words are worth more than the tab's
+	// place in the bar.
+	for path, d := range withDraft {
+		if a.restoreDrafted(path, d.Mode, d) == nil {
+			delete(withDraft, path)
+			continue
+		}
+		if active < 0 {
+			active = a.ws.Len() - 1
 		}
 	}
-	if opened > 0 && snap.Active >= 0 && snap.Active < a.ws.Len() {
-		a.ws.SetActive(snap.Active)
+	restored := 0
+	for _, d := range drafts {
+		if d.Path != "" {
+			restored++
+			continue
+		}
+		if !a.restoreUntitledDraft(d) {
+			continue
+		}
+		_ = os.Remove(d.source)
+		restored++
 	}
-	if opened > 0 {
+	if active >= 0 && active < a.ws.Len() {
+		a.ws.SetActive(active)
+	}
+	a.draftPrompt(restored)
+	if opened > 0 || restored > 0 {
 		a.draw()
 	}
+}
+
+// restoreDrafted opens a file with the words a draft kept for it, as a tab
+// marked unsaved: the file is read so that its mode and its saved text are
+// the ones on disk, and the draft is laid over them as the edit since.
+func (a *App) restoreDrafted(path, mode string, d draft) *editorTool.Tab {
+	if !a.openPathQuietly(path, mode) {
+		return nil
+	}
+	e, ok := a.ws.Current().(*editorTool.Tab)
+	if !ok {
+		return nil
+	}
+	if e.Text() != d.Text {
+		e.SetText(d.Text)
+	}
+	return e
 }
 
 // readWorkspace reads the snapshot, reporting whether it could be used.
@@ -160,6 +248,12 @@ func (a *App) openPathQuietly(path, mode string) bool {
 	e.Buffer().MarkSaved()
 	if mode != "" {
 		e.SetMode(editorTool.Mode(mode))
+	}
+	// The note the file is: a document read from the person's notes folder
+	// draws its diagrams without asking. A tab made here was not opened
+	// through App.open, which is where the others learn the folder.
+	if dir := a.notesDirValue(); dir != "" {
+		e.SetNotesFolder(dir)
 	}
 	return true
 }

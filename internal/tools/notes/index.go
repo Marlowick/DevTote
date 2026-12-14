@@ -8,6 +8,7 @@
 package notes
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -58,15 +59,22 @@ type Index struct {
 	referrers map[string][]Note
 }
 
-// Load reads every note in dir and the directories under it. A directory
-// that does not exist is not an error: it is a notes directory the user has
-// not filled yet.
-func Load(dir string) (*Index, error) {
+// LoadContext reads every note in dir and the directories under it, and
+// stops when ctx is done: a directory of thousands of notes is read for as
+// long as its reader waits, and a reader who changed their mind, closed the
+// notebook or chose another folder does not hold the window for the rest.
+//
+// What it read before the stop is returned with the error, so that a partial
+// index is still usable: it is replaced by a whole one when the read is done.
+func LoadContext(ctx context.Context, dir string) (*Index, error) {
 	ix := &Index{Dir: dir, referrers: make(map[string][]Note)}
 	if dir == "" {
 		return ix, nil
 	}
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			// A file that went away while walking, or a directory we may
 			// not read: skip it rather than fail the whole load.
@@ -93,15 +101,21 @@ func Load(dir string) (*Index, error) {
 		ix.notes = append(ix.notes, note)
 		return nil
 	})
-	if err != nil {
-		return ix, err
-	}
+	stopped := err
 	sort.SliceStable(ix.notes, func(i, j int) bool {
 		return ix.notes[i].Modified.After(ix.notes[j].Modified)
 	})
+	if stopped != nil {
+		// Stopped early: what was read is still an index, of the notes
+		// reached so far.
+		return ix, stopped
+	}
 	ix.referrers = buildReferrers(ix.notes, ix.Dir)
 	return ix, nil
 }
+
+// Load reads every note in dir, without a way to stop it early.
+func Load(dir string) (*Index, error) { return LoadContext(context.Background(), dir) }
 
 // Notes returns the notes, the ones changed last first.
 func (ix *Index) Notes() []Note { return ix.notes }

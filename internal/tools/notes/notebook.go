@@ -43,6 +43,8 @@ type Notebook struct {
 	// onSaved runs after a card writes its note, so that the app reads the
 	// notes again and the backlinks follow what was written.
 	onSaved func()
+	// cardTrust wires a card's diagram question to the app.
+	cardTrust func(e *Editor)
 	// indexFn finds the notes of the folder, for the links between them;
 	// nil until the app gives it one.
 	indexFn func() *Index
@@ -112,6 +114,20 @@ func (n *Notebook) SetIndex(fn func() *Index) {
 // SetDelete gives the notebook the app's deletion flow, which confirms
 // with the user and removes the file.
 func (n *Notebook) SetDelete(fn func(DeleteRequest)) { n.onDelete = fn }
+
+// loadedFromFolder reports whether path is a note of the folder the notebook
+// reads, rather than a tutorial shown beside them.
+func (n *Notebook) loadedFromFolder(path string) bool {
+	dir := n.notesDir()
+	if dir == "" || path == "" {
+		return false
+	}
+	return filepath.Dir(filepath.Clean(path)) != "" && strings.HasPrefix(filepath.Clean(path), filepath.Clean(dir)+string(filepath.Separator))
+}
+
+// SetCardTrust gives every card the way to ask whether its note's fenced
+// diagrams may be drawn, and the way to say the answer changed.
+func (n *Notebook) SetCardTrust(set func(e *Editor)) { n.cardTrust = set }
 
 // SetSaved gives the notebook what to run after a card writes its note.
 func (n *Notebook) SetSaved(fn func()) { n.onSaved = fn }
@@ -285,6 +301,14 @@ func newCardEditor(n *Notebook, note Note) *Editor {
 	e.SetAttachmentRoot(n.notesDir)
 	if n.builtinImage != nil {
 		e.SetBuiltinImage(n.builtinImage)
+	}
+	// A card read from the notes folder is the person's own note: its
+	// diagrams draw without asking, since the words are theirs.
+	if n.loadedFromFolder(note.Path) {
+		e.MarkOwnNote()
+	}
+	if n.cardTrust != nil {
+		n.cardTrust(e)
 	}
 	e.SetMeta(func(c *ui.Context) { n.metaView(c, e) })
 	e.SetDelete(func() { n.deleteEditor(e) })

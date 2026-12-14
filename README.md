@@ -17,8 +17,11 @@ and a shared GitHub-style light/dark theme—no webview and no frontend build.
 - **Notes:** Markdown notes with tags, backlinks, pasted-image attachments,
   notebook navigation, tag/title/text search with regular expressions, and
   confirmed deletion. Mermaid and PlantUML fences render as they scroll into
-  view. English or Simplified Chinese tutorial notes are seeded on first run,
-  following the interface language.
+  view. Your own notes, read from your notes folder, draw straight away; a
+  Markdown file from anywhere else is drawn only once you allow that note,
+  and the question comes again when its text changes. The tutorials are compiled into the app and opened from **Help**, in
+  the interface language, without writing anything into your notes folder;
+  the folder for your own notes is asked for the first time notes are used.
 - **Tool discovery:** a native **Tools** menu shows the current editor's panels;
   the command palette adds stable shortcuts, useful categories, and English/Chinese
   aliases searchable in either interface language.
@@ -84,7 +87,7 @@ command line tools for `hdiutil` and `codesign`):
 ```sh
 GOWORK=off go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build
 # dist/darwin-arm64/DevTote.app
-# dist/darwin-arm64/devtote-0.2.0-arm64.dmg
+# dist/darwin-arm64/devtote-0.2.1-arm64.dmg
 ```
 
 `mygo.json` names the bundle identifier, version, icon, output directory, and
@@ -181,11 +184,12 @@ A note's footer lists the notes that link to it.
 
 While a note's source is open, **Cmd/Ctrl+V** with an image on the clipboard
 writes it to `attachments/YYYY-MM-DD/` and inserts a relative image link.
-Deleting a note asks first and names the notes that link to it. The first run
-in a notes folder seeds embedded English or Simplified Chinese tutorial notes for
-Markdown, Mermaid, PlantUML, and the notebook, following the interface language;
-an untouched built-in note from an
-earlier version is removed, while edited notes and user files are kept.
+Deleting a note asks first and names the notes that link to it. Tutorial notes
+for Markdown, Mermaid, PlantUML, and the notebook are compiled into the app and
+opened by **Help → Open the tutorials**, in the interface language, as cards
+that are never written to the notes folder. Notes an earlier release seeded
+there are removed when they are still untouched; edited notes and your own
+files are kept.
 
 ## Language, theme, and commands
 

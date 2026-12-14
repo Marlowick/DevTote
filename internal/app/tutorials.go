@@ -25,15 +25,7 @@ func (a *App) openGuides() {
 		}
 	}
 	nb.SetBuiltinImage(helpImage)
-	guides := help.All(i18n.Locale())
-	shown := make([]notes.Note, 0, len(guides))
-	for _, guide := range guides {
-		shown = append(shown, notes.Note{
-			Path:  guideName(guide.File),
-			Title: guideTitle(guide.Text),
-			Text:  guide.Text,
-		})
-	}
+	shown := a.guideNotes()
 	nb.AppendNotes(shown)
 	if i := a.ws.IndexOf(nb); i >= 0 {
 		a.ws.SetActive(i)
@@ -48,13 +40,44 @@ func (a *App) openGuides() {
 // notes, and the guides are notes read from the program rather than files in
 // the folder.
 func (a *App) includeGuides(guides []notes.Note) {
-	dir := ""
-	if a.notes != nil {
-		dir = a.notes.Dir
+	dir := a.notesDir()
+	if dir == "" {
+		// No folder chosen yet, and the guides are not in one: they are
+		// searched beside the notes, and there are no notes.
+		dir = ""
 	}
-	ix := a.readNotes(dir)
-	a.notes = ix.With(guides)
-	a.refreshNoteItems(a.noteSearch.Query)
+	a.readNotesAsync(dir, func(ix *notes.Index) {
+		a.notesMu.Lock()
+		a.notes = ix.With(guides)
+		a.notesMu.Unlock()
+		a.refreshNoteItems(a.noteSearch.Query)
+		a.draw()
+	})
+}
+
+// guideNotes returns the tutorials as notes, in the interface's language,
+// under the names they are shown by rather than a path on disk.
+func (a *App) guideNotes() []notes.Note {
+	guides := help.All(i18n.Locale())
+	shown := make([]notes.Note, 0, len(guides))
+	for _, guide := range guides {
+		shown = append(shown, notes.Note{
+			Path:  guideName(guide.File),
+			Title: guideTitle(guide.Text),
+			Text:  guide.Text,
+		})
+	}
+	return shown
+}
+
+// withGuides returns ix with the tutorials added, so that reading the notes
+// and making the guides searchable are one answer rather than two reads.
+func (a *App) withGuides(ix *notes.Index) *notes.Index {
+	guides := a.guideNotes()
+	if len(guides) == 0 {
+		return ix
+	}
+	return ix.With(guides)
 }
 
 // guideName is the path a guide is shown under: not a file on disk, and not

@@ -55,7 +55,7 @@ func (a *App) forgetFile(path string) {
 	if a.store == nil {
 		return
 	}
-	a.store.ForgetFile(path)
+	a.keepSettings(func() error { return a.store.ForgetFile(path) })
 	// The menu only lists what is remembered, and a window has one; a
 	// caller without a window, as a test, needs none.
 	if a.win != nil {

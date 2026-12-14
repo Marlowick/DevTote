@@ -35,8 +35,7 @@ func TestDraftRoundTrip(t *testing.T) {
 	if err := a.ws.CloseAll(); err != nil {
 		t.Fatal(err)
 	}
-	a.restoreWorkspace()
-	a.restoreDrafts()
+	a.restoreSession()
 	if a.ws.Len() == 0 {
 		t.Fatal("the draft did not reopen the file")
 	}
@@ -154,5 +153,77 @@ func TestSavingDropsTheDraft(t *testing.T) {
 	a.dropDraft(path)
 	if got := len(a.drafts()); got != 0 {
 		t.Fatalf("drafts after saving = %d, want none", got)
+	}
+}
+
+func TestSavingThroughTheAppDropsTheDraft(t *testing.T) {
+	// The sequence a person performs: type, quit, come back, type more,
+	// save. The draft must not outlive the save, or the next run offers the
+	// words the save replaced.
+	a, factories := commandTestApp(t, "en")
+	a.tools.Bind(a.ws.Registry(), factories)
+	t.Cleanup(func() { _ = a.ws.CloseAll() })
+	dir := t.TempDir()
+	a.store = settings.Open(filepath.Join(dir, "settings.json"))
+
+	path := filepath.Join(dir, "note.txt")
+	if err := os.WriteFile(path, []byte("first\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !a.openPathQuietly(path, string(editorTool.Plain)) {
+		t.Fatal("the file did not open")
+	}
+	a.ws.Current().(*editorTool.Tab).SetText("draft A\n")
+	a.saveDirtyDrafts()
+	if err := a.ws.CloseAll(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Coming back: the draft is over the file, and more typing follows.
+	a.restoreSession()
+	e := a.ws.Current().(*editorTool.Tab)
+	if e.Text() != "draft A\n" {
+		t.Fatalf("restored %q, want the draft", e.Text())
+	}
+	e.SetText("saved B\n")
+	a.ws.SetActive(a.ws.IndexOf(e))
+	a.saveTab()
+
+	if got, err := os.ReadFile(path); err != nil || string(got) != "saved B\n" {
+		t.Fatalf("the file holds %q (%v), want the save", got, err)
+	}
+	if got := len(a.drafts()); got != 0 {
+		t.Fatalf("drafts after a save = %d, want none: the next run would offer stale words", got)
+	}
+	if err := a.ws.CloseAll(); err != nil {
+		t.Fatal(err)
+	}
+	a.restoreSession()
+	if n := a.ws.Len(); n != 0 {
+		t.Fatalf("a restart restored %d tabs, want the saved file and nothing unsaved", n)
+	}
+}
+
+func TestSavingAnUntitledTabDropsItsDraft(t *testing.T) {
+	a, factories := commandTestApp(t, "en")
+	a.tools.Bind(a.ws.Registry(), factories)
+	t.Cleanup(func() { _ = a.ws.CloseAll() })
+	dir := t.TempDir()
+	a.store = settings.Open(filepath.Join(dir, "settings.json"))
+
+	a.open(string(editorTool.Plain))
+	e := a.ws.Current().(*editorTool.Tab)
+	e.SetText("worth keeping\n")
+	a.saveDirtyDrafts()
+	if got := len(a.drafts()); got != 1 {
+		t.Fatalf("drafts = %d, want the unsaved text kept", got)
+	}
+	path := filepath.Join(dir, "kept.txt")
+	if err := e.SaveAs(path); err != nil {
+		t.Fatal(err)
+	}
+	a.dropDraftOf(e)
+	if got := len(a.drafts()); got != 0 {
+		t.Fatalf("drafts after Save As = %d, want none", got)
 	}
 }

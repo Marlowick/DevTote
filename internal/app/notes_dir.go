@@ -83,8 +83,8 @@ func (a *App) setNotesDir(dir string, persist bool) bool {
 		return false
 	}
 	if a.notes != nil && filepath.Clean(a.notes.Dir) == filepath.Clean(dir) {
-		if persist && a.store != nil {
-			a.store.SetNotesDir(dir)
+		if persist {
+			a.keepSettings(func() error { return a.store.SetNotesDir(dir) })
 		}
 		a.opts.NotesDir = dir
 		return true
@@ -97,8 +97,10 @@ func (a *App) setNotesDir(dir string, persist bool) bool {
 			}
 		}
 	}
-	if persist && a.store != nil {
-		a.store.SetNotesDir(dir)
+	if persist {
+		// The folder is the person's answer whether or not it could be
+		// written down, so it is used now and only the writing is reported.
+		a.keepSettings(func() error { return a.store.SetNotesDir(dir) })
 	}
 	a.opts.NotesDir = dir
 	if nb := a.notebook; nb != nil {
@@ -109,14 +111,10 @@ func (a *App) setNotesDir(dir string, persist bool) bool {
 	return true
 }
 
-// readNotesFolder indexes a chosen folder without seeding it: a new notes
-// folder should be empty, not unexpectedly filled with tutorials. The
-// default Documents/Notes folder keeps its first-run samples.
+// readNotesFolder indexes a chosen folder. It seeds nothing: a folder holds
+// only the notes its owner wrote, and the tutorials are read from the app.
 func (a *App) readNotesFolder(dir string) {
-	a.notes = a.readNotes(dir)
-	if a.noteSearch.Open {
-		a.refreshNoteItems(a.noteSearch.Query)
-	}
+	a.readNotesAsync(dir, a.afterIndex)
 }
 
 // notesDefaultDir returns the platform's default notes directory.

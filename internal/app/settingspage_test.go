@@ -121,3 +121,24 @@ func TestSettingsThemeButtonsWriteTheChoice(t *testing.T) {
 		t.Fatalf("stored theme = %q, want %q", got, themeDark)
 	}
 }
+
+func TestAFailedSettingsWriteSaysSo(t *testing.T) {
+	a, _ := commandTestApp(t, "en")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a.store = settings.Open(path)
+	a.setTheme("dark")
+	said := ""
+	for _, toast := range a.toasts {
+		said += toast.Title
+	}
+	if said == "" {
+		t.Fatal("a theme that could not be written was not reported")
+	}
+	if a.store.Data().Theme != "dark" {
+		t.Error("the change was dropped instead of kept for a second try")
+	}
+}
