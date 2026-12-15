@@ -269,31 +269,22 @@ func TestSaveAsExistingFileDropsOldPathDraft(t *testing.T) {
 
 	copyPath := filepath.Join(dir, "copy.txt")
 	a.saveDialog = func(mygo.SaveDialogOptions) (string, error) { return copyPath, nil }
+	saveDone := make(chan struct{})
+	a.saveAsDone = func() { close(saveDone) }
 	a.ws.SetActive(a.ws.IndexOf(e))
 	a.saveTabAs()
 
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if data, err := os.ReadFile(copyPath); err == nil && string(data) == "unsaved draft\n" {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
+	select {
+	case <-saveDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Save As did not finish")
 	}
 	if data, err := os.ReadFile(copyPath); err != nil || string(data) != "unsaved draft\n" {
 		t.Fatalf("saved copy = %q (%v)", data, err)
 	}
-	deadline = time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if len(a.drafts()) == 0 {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
 	if got := a.drafts(); len(got) != 0 {
 		t.Fatalf("drafts after Save As = %+v, want none (stale old-path draft)", got)
 	}
-	// Let the SaveAs completion finish drawing before closing tabs.
-	time.Sleep(100 * time.Millisecond)
 	if err := a.ws.CloseAll(); err != nil {
 		t.Fatal(err)
 	}

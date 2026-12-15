@@ -191,13 +191,28 @@ func (n *Notebook) notesDir() string {
 	return ""
 }
 
+// Dir returns the folder the notebook is reading, empty before one is known.
+func (n *Notebook) Dir() string { return n.notesDir() }
+
 // SetNotesDir points the notebook at another folder. It resets the cards:
 // they are a reading trail of the old folder, not files to write into the
 // new one. Existing files are never moved, and a note that was not saved
-// stays in the old folder rather than following the switch.
+// stays in the old folder rather than following the switch. A folder already
+// in use is left alone, so reloading unchanged settings keeps the cards and
+// their unsaved edits.
 func (n *Notebook) SetNotesDir(dir string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	current := n.dir
+	if current == "" && n.indexFn != nil {
+		if ix := n.indexFn(); ix != nil {
+			current = ix.Dir
+		}
+	}
+	if current != "" && dir != "" && filepath.Clean(current) == filepath.Clean(dir) {
+		n.dir = dir
+		return
+	}
 	n.dir = dir
 	n.editors = nil
 	n.revealAt, n.scrolledTo, n.top = -1, -1, -1

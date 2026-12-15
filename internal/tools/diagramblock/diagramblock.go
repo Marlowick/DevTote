@@ -276,8 +276,15 @@ func (b *Blocks) run(ctx context.Context, k string, d *diagramBlock, style diagr
 	result.err = nil
 	runCtx, cancel := context.WithCancel(ctx)
 	d.cancel = cancel
+	// Snapshot the program and source before the task starts: settings can
+	// change while it runs, and its result belongs to the choice made when
+	// it was scheduled.
+	lang, source := d.lang, d.source
+	command := diagram.Commands[lang]
+	draw := Draw
+	taskCtx := diagram.WithCommand(runCtx, lang, command)
 	go func() {
-		data, err := Draw(runCtx, d.lang, d.source, style)
+		data, err := draw(taskCtx, lang, source, style)
 		reload(func() {
 			// An LRU eviction or a newer appearance makes this completion obsolete.
 			if b.entries[k] != d || d.generation != generation {

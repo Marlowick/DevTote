@@ -118,7 +118,7 @@ command line tools for `hdiutil` and `codesign`):
 ```sh
 GOWORK=off go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build
 # dist/darwin-arm64/DevTote.app
-# dist/darwin-arm64/devtote-0.2.2-arm64.dmg
+# dist/darwin-arm64/devtote-0.2.3-arm64.dmg
 ```
 
 `mygo.json` names the bundle identifier, version, icon, output directory, and

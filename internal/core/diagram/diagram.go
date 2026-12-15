@@ -24,10 +24,34 @@ const (
 )
 
 // Commands are the programs used to render each language. Settings replace
-// these only with paths chosen by the user.
+// these only with paths chosen by the user. A render task snapshots the
+// program it needs before it starts and carries it explicitly, so these are
+// read on the UI thread rather than by a running task.
 var Commands = map[Language]string{
 	Mermaid:  "mmdc",
 	PlantUML: "plantuml",
+}
+
+// commandKey carries one language's chosen program in a context, for a
+// renderer that starts with the command already snapshotted.
+type commandKey struct{ lang Language }
+
+// WithCommand returns ctx carrying command for lang. It lets a caller pass
+// the executable chosen when a task was scheduled without racing the shared
+// Commands map when the task runs.
+func WithCommand(ctx context.Context, lang Language, command string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, commandKey{lang: lang}, command)
+}
+
+func commandFrom(ctx context.Context, lang Language) (string, bool) {
+	if ctx == nil {
+		return "", false
+	}
+	command, ok := ctx.Value(commandKey{lang: lang}).(string)
+	return command, ok
 }
 
 const (
@@ -63,9 +87,15 @@ func Draw(ctx context.Context, lang Language, source string) ([]byte, error) {
 }
 
 // DrawStyled renders one diagram with bounded source, process output and image
-// size. It blocks and therefore belongs on a goroutine in UI code.
+// size. A task scheduled with WithCommand uses that snapshot; otherwise it
+// reads the current choice from Commands. It blocks and therefore belongs on
+// a goroutine in UI code.
 func DrawStyled(ctx context.Context, lang Language, source string, style Style) ([]byte, error) {
-	return Render(ctx, lang, source, Commands[lang], style)
+	command, ok := commandFrom(ctx, lang)
+	if !ok {
+		command = Commands[lang]
+	}
+	return Render(ctx, lang, source, command, style)
 }
 
 // Render is DrawStyled with an explicit executable, used by panels whose

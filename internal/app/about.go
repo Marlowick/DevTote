@@ -13,7 +13,7 @@ import (
 
 // appVersion is the version the About window names, set by the composition
 // root from the same place the bundle's version comes from.
-var appVersion = "0.2.2"
+var appVersion = "0.2.3"
 
 // SetVersion records the version the program was built as, which the About
 // window and the window title show.

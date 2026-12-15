@@ -145,6 +145,11 @@ func (a *App) saveTabAs() {
 			return // cancelled
 		}
 		a.reload(func() {
+			defer func() {
+				if a.saveAsDone != nil {
+					a.saveAsDone()
+				}
+			}()
 			previousPath := e.Location()
 			if err := e.SaveAs(path); err != nil {
 				a.toastError(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))

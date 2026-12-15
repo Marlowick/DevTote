@@ -31,15 +31,20 @@ type helper struct {
 	install string
 }
 
-// helpers returns the optional programs, reading each program as it is set
-// right now: a path from settings counts as much as one on the path.
+// helpers returns the optional programs, snapshotting each program as it is
+// set right now: a path from settings counts as much as one on the path. The
+// returned closures read the captured values, so probes and dialogs running
+// on their own goroutines never race a settings change.
 func helpers() []helper {
+	mermaid := merMarkdown.Command
+	plantumlCommand := plantuml.Command
+	qrCommand := qr.Command
 	return []helper{
-		{key: "mermaid", tool: "panel.mermaid.title", command: func() string { return merMarkdown.Command }, versionFlag: "--version",
+		{key: "mermaid", tool: "panel.mermaid.title", command: func() string { return mermaid }, versionFlag: "--version",
 			install: installCommand(runtime.GOOS, "mermaid")},
-		{key: "plantuml", tool: "panel.plantuml.title", command: func() string { return plantuml.Command }, versionFlag: "-version",
+		{key: "plantuml", tool: "panel.plantuml.title", command: func() string { return plantumlCommand }, versionFlag: "-version",
 			install: installCommand(runtime.GOOS, "plantuml")},
-		{key: "qr", tool: "panel.qr.title", command: func() string { return qr.Command }, versionFlag: "--version",
+		{key: "qr", tool: "panel.qr.title", command: func() string { return qrCommand }, versionFlag: "--version",
 			install: installCommand(runtime.GOOS, "qr")},
 		{key: "jq", tool: "panel.jq.title", command: func() string { return "jq" }, versionFlag: "--version",
 			install: installCommand(runtime.GOOS, "jq")},

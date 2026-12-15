@@ -120,6 +120,9 @@ type App struct {
 	closeDone     func()
 	// deleteDone observes a completed note-delete flow in tests.
 	deleteDone func()
+	// saveAsDone observes a completed Save As flow in tests, after its
+	// write and redraw have finished.
+	saveAsDone func()
 	// removeFile replaces the note file's removal in tests; nil uses
 	// os.Remove.
 	removeFile func(string) error
@@ -507,15 +510,11 @@ func (a *App) applySettings() {
 	if data.Theme != "" {
 		a.applyTheme(data.Theme)
 	}
-	// The notes folder named by the settings is remembered, not read: opening
-	// it waits for the notebook. A folder chosen in an earlier run stays the
-	// one to open, which is what remembering it means.
-	if dir := a.notesDirSetting(data); dir != "" {
-		a.opts.NotesDir = dir
-		if a.notebook != nil {
-			a.notebook.SetNotesDir(dir)
-		}
-	}
+	// The notes folder named by the settings is remembered, not read at
+	// startup: opening it waits for the notebook. When the settings are
+	// read again while the app runs, an unchanged folder keeps the open
+	// notebook as it is, and a real switch waits until no note is dirty.
+	a.applyNotesDirSetting(a.notesDirSetting(data))
 	applyCommands(data.Commands)
 	for _, tab := range a.ws.Tabs() {
 		e, ok := tab.(*editorTool.Tab)

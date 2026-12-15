@@ -224,15 +224,34 @@ func TestSettingsPageManagesOptionalPrograms(t *testing.T) {
 			t.Errorf("settings page does not show %q: %v", want, tester.Texts())
 		}
 	}
-	var copyButton ui.AccessInfo
-	for _, info := range tester.AccessAll() {
-		if info.Role == ui.RoleButton && info.Name == l10n.T("help.helpers.copy") {
-			copyButton = info
-			break
+	findCopy := func() (ui.AccessInfo, bool) {
+		for _, info := range tester.AccessAll() {
+			if info.Role == ui.RoleButton && info.Name == l10n.T("help.helpers.copy") {
+				return info, true
+			}
+		}
+		return ui.AccessInfo{}, false
+	}
+	copyButton, ok := findCopy()
+	if !ok {
+		t.Fatal("no copy install command button on the settings page")
+	}
+	// The programs section can sit below the fold, depending on the
+	// platform's font metrics: scroll the page until the button is in view
+	// before checking its bounds and pressing it.
+	for i := 0; i < 60 && (copyButton.Offscreen || copyButton.Bounds.W == 0 || copyButton.Bounds.H == 0); i++ {
+		tester.Scroll(500, 800, 0, 240)
+		tester.Frame()
+		copyButton, ok = findCopy()
+		if !ok {
+			t.Fatal("the copy install command button disappeared while scrolling")
 		}
 	}
-	if copyButton.Bounds.W == 0 {
-		t.Fatal("no copy install command button on the settings page")
+	if copyButton.Offscreen || copyButton.Bounds.W == 0 || copyButton.Bounds.H == 0 {
+		t.Fatalf("copy install command button is not visible after scrolling: %+v", copyButton)
+	}
+	if copyButton.Bounds.Y < 0 || copyButton.Bounds.Y+copyButton.Bounds.H > 1600 {
+		t.Fatalf("copy install command button is clipped by the window: %+v", copyButton)
 	}
 	tester.ClickAt(copyButton.Bounds.X+copyButton.Bounds.W/2, copyButton.Bounds.Y+copyButton.Bounds.H/2)
 	tester.Frame()

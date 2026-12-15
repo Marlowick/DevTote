@@ -361,8 +361,9 @@ func TestGuidesBeforeFirstNewNoteAsksForNotesFolder(t *testing.T) {
 	if got := filepath.Dir(guideNotebook.Editors()[0].Path()); filepath.Clean(got) != filepath.Clean(chosen) {
 		t.Fatalf("new note path = %q, want inside chosen folder %q", guideNotebook.Editors()[0].Path(), chosen)
 	}
-	// Let the dialog goroutine finish its draw before the tabs close.
-	time.Sleep(200 * time.Millisecond)
+	// New Note ran as the folder read landed; wait for that read and its
+	// queued work to finish before closing the tabs.
+	readNotes(t, a)
 }
 
 func TestNotesSearchAfterGuidesStillAsksForFolder(t *testing.T) {

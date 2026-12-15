@@ -93,6 +93,11 @@ func (s *State) RunContext(ctx context.Context, document string, done func(func(
 	if s.scale == 0 {
 		s.scale = 8
 	}
+	// Snapshot everything the background task reads: settings and the
+	// panel's options can change while the program is still drawing.
+	command := Command
+	level := s.level
+	scale := s.scale
 	text := document
 	if text == "" {
 		s.image.SetResult(nil, nil, "", 0)
@@ -121,11 +126,11 @@ func (s *State) RunContext(ctx context.Context, document string, done func(func(
 		defer func() { _ = os.Remove(name) }()
 
 		res, runErr := shell.Run(ctx, shell.Command{
-			Name: Command,
+			Name: command,
 			Args: []string{
 				"-o", name,
-				"-l", s.level,
-				"-s", itoa(s.scale),
+				"-l", level,
+				"-s", itoa(scale),
 				"-m", "2",
 			},
 			Stdin: text,
@@ -135,7 +140,7 @@ func (s *State) RunContext(ctx context.Context, document string, done func(func(
 		}
 		if runErr != nil {
 			if errors.Is(runErr, shell.ErrNotFound) {
-				runErr = errors.New(l10n.Tf("panel.programMissing", map[string]any{"program": Command}))
+				runErr = errors.New(l10n.Tf("panel.programMissing", map[string]any{"program": command}))
 			}
 			done(func() { s.image.SetResult(nil, runErr, text, time.Since(started)) })
 			return

@@ -58,6 +58,61 @@ func (a *App) notesDirSetting(data settings.Settings) string {
 	return dir
 }
 
+// notesSwitchAllowed refuses a folder switch while a note card holds edits
+// that are not written yet, as both choosing a folder and reloading settings
+// must not lose them.
+func (a *App) notesSwitchAllowed() bool {
+	nb := a.notebook
+	if nb == nil {
+		return true
+	}
+	for _, e := range nb.Editors() {
+		if e.Dirty() || e.IsNew() {
+			a.toastError(l10n.T("notes.switchWhileEditing"))
+			return false
+		}
+	}
+	return true
+}
+
+// notesDirCurrent names the folder the open notebook reads, falling back to
+// the setting last applied when no folder is known to it yet.
+func (a *App) notesDirCurrent() string {
+	if a.notebook != nil {
+		if dir := a.notebook.Dir(); dir != "" {
+			return dir
+		}
+	}
+	return a.opts.NotesDir
+}
+
+// applyNotesDirSetting applies a notes folder read again from the settings
+// file. An unchanged folder leaves the notebook alone, and a real switch is
+// refused while a note is being edited, exactly as choosing a folder by hand
+// is. Unlike choosing one, it never creates a missing folder or writes the
+// setting back.
+func (a *App) applyNotesDirSetting(dir string) {
+	if dir == "" {
+		return
+	}
+	if sameDir(a.notesDirCurrent(), dir) {
+		a.opts.NotesDir = dir
+		return
+	}
+	if a.notebook == nil && a.notes != nil && sameDir(a.notes.Dir, dir) {
+		a.opts.NotesDir = dir
+		return
+	}
+	if !a.notesSwitchAllowed() {
+		return
+	}
+	a.opts.NotesDir = dir
+	if nb := a.notebook; nb != nil {
+		nb.SetNotesDir(dir)
+		a.readNotesFolder(dir)
+	}
+}
+
 // setNotesDir switches the notebook's source. A folder the person chose is
 // created on demand, but no notes are moved and an existing notebook's
 // reading trail is not carried into another folder.
@@ -82,20 +137,16 @@ func (a *App) setNotesDir(dir string, persist bool) bool {
 		a.toastError(l10n.Tf("notes.chooseFolderFailed", map[string]any{"error": err.Error()}))
 		return false
 	}
-	if a.notes != nil && filepath.Clean(a.notes.Dir) == filepath.Clean(dir) {
+	if (a.notes != nil && sameDir(a.notes.Dir, dir)) ||
+		(a.notebook != nil && sameDir(a.notebook.Dir(), dir)) {
 		if persist {
 			a.keepSettings(func() error { return a.store.SetNotesDir(dir) })
 		}
 		a.opts.NotesDir = dir
 		return true
 	}
-	if a.notebook != nil && a.notebook.Len() > 0 {
-		for _, e := range a.notebook.Editors() {
-			if e.Dirty() || e.IsNew() {
-				a.toastError(l10n.T("notes.switchWhileEditing"))
-				return false
-			}
-		}
+	if !a.notesSwitchAllowed() {
+		return false
 	}
 	if persist {
 		// The folder is the person's answer whether or not it could be

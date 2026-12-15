@@ -73,15 +73,18 @@ func (s *State) RunContext(ctx context.Context, document string, done func(func(
 	}
 	s.image.SetRunning(true)
 	started := time.Now()
+	// Snapshot what the render task needs before it starts, so changing the
+	// program setting affects only later drawings.
+	command := Command
 	theme := s.theme
 	go func() {
-		data, err := diagram.Render(ctx, diagram.Mermaid, text, Command, diagram.Style{
+		data, err := diagram.Render(ctx, diagram.Mermaid, text, command, diagram.Style{
 			Theme: theme, Background: "white",
 		})
 		if err != nil {
 			var derr *diagram.Error
 			if errors.As(err, &derr) && derr.Missing {
-				err = errors.New(l10n.Tf("panel.programMissing", map[string]any{"program": Command}))
+				err = errors.New(l10n.Tf("panel.programMissing", map[string]any{"program": command}))
 			}
 		}
 		done(func() { s.image.SetResult(data, err, text, time.Since(started)) })
