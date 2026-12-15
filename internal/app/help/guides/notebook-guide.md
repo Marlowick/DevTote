@@ -88,8 +88,9 @@ together when the notes folder moves.
 
 ## Deleting a note
 
-Choose **Delete** on a note's card. DevTote asks first, and names the notes
-that link to it: deleting a note leaves those links pointing at nothing.
+Open the **…** menu on a note's card and choose **Delete**. DevTote asks first,
+and names the notes that link to it: deleting a note leaves those links pointing
+at nothing.
 The file is removed only after you confirm, and the
 index is read again.
 

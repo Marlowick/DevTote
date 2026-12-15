@@ -93,16 +93,20 @@ func (t *Tab) Preview() bool { return t.preview }
 // heading that says so and the ways back: the source alone, or the source
 // beside it.
 func (t *Tab) viewMarkdown(c *ui.Context) {
-	ui.Column(c.Key("rendered")).Fill().Children(func() {
+	// Grow into the space the window leaves between its bars: filling the
+	// whole window height pushed the bottom of a long preview past the
+	// status line, so the end of the document could not be scrolled to.
+	ui.Column(c.Key("rendered")).Grow(1).FillWidth().MinHeight(0).Children(func() {
 		// The rendered view closes to its source with the × of its heading:
 		// there is no second view to switch to, so that is the only action.
 		t.paneHeading(c, c.Theme(), "rendered", l10n.T("editor.panePreview"),
 			"", func() {
 				t.preview = false
 			})
-		t.md.Theme = theme.Markdown(c.Theme())
+		t.md.Theme = theme.EditorMarkdown(c.Theme())
+		t.md.Block = nil
 		ui.Scroll(c.Key("preview")).Grow(1).FillWidth().Children(func() {
-			theme.MarkdownColumn(c, "md", func() {
+			theme.EditorMarkdownColumn(c, "md", func() {
 				markdown.View(c.Key("text"), t.buf.String(), &t.md)
 			})
 		})

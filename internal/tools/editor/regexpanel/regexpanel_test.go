@@ -3,8 +3,12 @@ package regexpanel
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo/ui"
 
 	"github.com/Marlowick/DevTote/internal/core/regexmatch"
+	"github.com/Marlowick/DevTote/internal/l10n"
 )
 
 func TestRunAggregatesAndRemembers(t *testing.T) {
@@ -94,5 +98,106 @@ func TestSortArrowsReorderTheResult(t *testing.T) {
 	s.setSort(regexmatch.CountDesc)
 	if s.Result().Groups[0].Text != "a" || s.Result().Groups[0].Count != 2 {
 		t.Fatalf("count desc = %+v", s.Result().Groups)
+	}
+}
+
+func TestAnswerKeepsCompleteRawMatches(t *testing.T) {
+	long := strings.Repeat("中文😀", 200) + "\n\t\\quoted\\tail"
+	doc := `"` + long + `"` + " " + `"second"`
+	var s State
+	s.Expr = `"[^"]*"`
+	s.Sort = regexmatch.TextDesc
+	s.Run(doc)
+	if len(s.Result().Groups) != 2 {
+		t.Fatalf("groups = %+v, want 2", s.Result().Groups)
+	}
+	answer := s.Answer()
+	wantFirst := `"` + long + `"`
+	if !strings.Contains(answer, wantFirst) {
+		t.Fatalf("answer lost or escaped the full match: %q", answer)
+	}
+	if strings.Contains(answer, "…") || !strings.Contains(answer, `\quoted\`) {
+		t.Fatalf("answer was truncated or escaped: %q", answer)
+	}
+	if !strings.Contains(answer, `"second"`) {
+		t.Fatalf("answer missing second match: %q", answer)
+	}
+}
+
+func TestDisplayTextIsRuneSafePreview(t *testing.T) {
+	raw := strings.Repeat("中文😀", maxPreviewRunes)
+	preview := displayText(raw)
+	if !utf8.ValidString(preview) {
+		t.Fatal("preview split a UTF-8 encoding")
+	}
+	if strings.ContainsRune(preview, '\uFFFD') {
+		t.Fatal("preview contains a replacement character")
+	}
+	if got := utf8.RuneCountInString(preview); got != maxPreviewRunes+1 {
+		t.Fatalf("preview runes = %d, want %d plus ellipsis", got, maxPreviewRunes)
+	}
+	if !strings.HasSuffix(preview, "…") {
+		t.Fatalf("long preview = %q, want ellipsis", preview[len(preview)-10:])
+	}
+	if got := displayText("a\tb\nc\\d"); got != `a\tb\nc\\d` {
+		t.Fatalf("display escaping = %q", got)
+	}
+}
+
+func TestRegexPanelCopiesFullMatchAndShowsDetail(t *testing.T) {
+	long := strings.Repeat("长文本", 120) + "\n\t\\tail"
+	doc := `"` + long + `"` + " " + `"second"`
+	var s State
+	s.Expr = `"[^"]*"`
+	s.Sort = regexmatch.TextDesc
+	var actionsText string
+	s.SetResultActions(func(c *ui.Context, key, text string, replace func() bool) {
+		actionsText = text
+	})
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.DisableAnimations()
+		s.View(c, doc)
+	}, 900, 600)
+	tester.Frame()
+	if actionsText != s.Answer() || !strings.Contains(actionsText, `"`+long+`"`) {
+		t.Fatalf("result actions text = %q, want complete answer", actionsText)
+	}
+	findButton := func(label string, index int) (ui.AccessInfo, bool) {
+		seen := 0
+		for _, info := range tester.AccessAll() {
+			if info.Role == ui.RoleButton && info.Name == label {
+				if seen == index {
+					return info, true
+				}
+				seen++
+			}
+		}
+		return ui.AccessInfo{}, false
+	}
+	copyButton, ok := findButton(l10n.T("regex.copyMatchHint"), 0)
+	if !ok {
+		t.Fatal("no copy button for the first match")
+	}
+	tester.ClickAt(copyButton.Bounds.X+copyButton.Bounds.W/2, copyButton.Bounds.Y+copyButton.Bounds.H/2)
+	tester.Frame()
+	if got := tester.Clipboard(); got != `"`+long+`"` {
+		t.Fatalf("copied match = %q, want complete raw match", got)
+	}
+
+	viewButton, ok := findButton(l10n.T("regex.viewMatchHint"), 0)
+	if !ok {
+		t.Fatal("no view button for the first match")
+	}
+	tester.ClickAt(viewButton.Bounds.X+viewButton.Bounds.W/2, viewButton.Bounds.Y+viewButton.Bounds.H/2)
+	tester.Frame()
+	if !tester.HasText(l10n.T("regex.detail.title")) || !tester.HasText(long) {
+		t.Fatalf("detail dialog does not show the complete match: %q", tester.Texts())
+	}
+	if err := tester.Click(l10n.T("regex.detail.copy")); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if got := tester.Clipboard(); got != `"`+long+`"` {
+		t.Fatalf("detail copy = %q, want complete raw match", got)
 	}
 }

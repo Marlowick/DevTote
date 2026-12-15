@@ -63,7 +63,7 @@ func TestFailedSaveKeepsNoteDirty(t *testing.T) {
 func TestFollowSplitsAnEncodedNoteScheme(t *testing.T) {
 	e := NewEditor(Note{Path: "note.md", Text: "", Title: "Note"}, nil)
 	var file, anchor string
-	e.onNote = func(f, a string) { file, anchor = f, a }
+	e.onNote = func(f, a string) error { file, anchor = f, a; return nil }
 	e.follow("note:my%20note.md#top")
 	if file != "my%20note.md" || anchor != "top" {
 		t.Fatalf("follow = %q, %q; want the file and its heading", file, anchor)
@@ -107,5 +107,12 @@ func TestBeginDeleteWaitsForAnInFlightSave(t *testing.T) {
 	data, err := os.ReadFile(path)
 	if err != nil || string(data) != "new" {
 		t.Fatalf("saved data = %q, %v", data, err)
+	}
+}
+
+func TestNoteReadingWrapsCodeBlocks(t *testing.T) {
+	e := NewEditor(Note{Path: "note.md", Title: "Note"}, nil)
+	if !e.md.WrapCode {
+		t.Fatal("note reading view keeps long code lines behind horizontal scrolling")
 	}
 }

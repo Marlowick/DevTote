@@ -1,6 +1,7 @@
 package notes
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -109,5 +110,15 @@ func TestSamplesFollowTheInterfaceLanguage(t *testing.T) {
 	// A locale the catalog does not ship reads English.
 	if got := SamplesIn("fr"); got[0].Text != english[0].Text {
 		t.Error("an unknown locale did not fall back to English")
+	}
+}
+
+func TestEmbeddedSamplesUseLFLineEndings(t *testing.T) {
+	for _, name := range sampleNames {
+		for _, directory := range []string{"samples", "samples/zh-Hans"} {
+			if bytes.Contains(embeddedFile(directory+"/"+name), []byte("\r")) {
+				t.Errorf("%s/%s kept CR line endings", directory, name)
+			}
+		}
 	}
 }

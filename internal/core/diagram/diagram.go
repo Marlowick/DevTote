@@ -4,6 +4,7 @@ package diagram
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -50,6 +51,8 @@ type Style struct {
 type Error struct {
 	Language Language
 	Said     string
+	// Missing reports that the configured renderer program was not found.
+	Missing bool
 }
 
 func (e *Error) Error() string { return string(e.Language) + ": " + e.Said }
@@ -121,7 +124,7 @@ func Render(ctx context.Context, lang Language, source, command string, style St
 	}
 	res, err := shell.Run(ctx, shell.Command{Name: command, Args: args, Timeout: Timeout})
 	if err != nil {
-		return nil, &Error{Language: lang, Said: err.Error()}
+		return nil, &Error{Language: lang, Said: err.Error(), Missing: errors.Is(err, shell.ErrNotFound)}
 	}
 	if !res.OK() {
 		return nil, &Error{Language: lang, Said: strings.TrimSpace(res.Error())}

@@ -45,6 +45,7 @@ func TestCatalogParityAndMessages(t *testing.T) {
 				"language": "Mermaid", "size": "1 MB", "current": 1, "total": 2,
 				"line": 2, "column": 3, "count": 2, "number": 2,
 				"date": "2025-01-02", "title": "Note", "mode": "JSON", "notes": "A, B", "distinct": 2, "shown": 1,
+				"mod": "Cmd", "program": "jq", "target": "note.md",
 			}
 			if got := Catalog.Format(locale, key, args); got == key || got == "" {
 				t.Errorf("%s %q did not resolve its message %q", locale, key, message)

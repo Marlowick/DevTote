@@ -18,6 +18,11 @@ type Probe struct {
 	// Version is what the program said when asked for it, empty when it
 	// does not answer that way.
 	Version string
+	// VersionErr is why the version command failed, when the program was
+	// found but could not even start or exited with an error. A helper that
+	// cannot report its version may still be present and unusable (for
+	// example PlantUML without a Java runtime).
+	VersionErr error
 	// Err says why it is not usable: not found, or it could not be run.
 	Err error
 }
@@ -53,9 +58,15 @@ func ProbeVersion(ctx context.Context, name, versionFlag string) Probe {
 		Timeout: time.Second * 5,
 	})
 	if runErr != nil {
-		// A program that cannot say its version is still usable: the
-		// version is an explanation, not a requirement.
+		// Keep the program visible, but record why its version command
+		// failed so the doctor can say it cannot run rather than claim it
+		// is installed and healthy.
 		probe.Version = ""
+		if said := strings.TrimSpace(firstLine(res.Stderr)); said != "" {
+			probe.VersionErr = errors.New(said)
+		} else {
+			probe.VersionErr = runErr
+		}
 		return probe
 	}
 	probe.Version = strings.TrimSpace(firstLine(res.Stdout + res.Stderr))

@@ -7,8 +7,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
 
 	"github.com/Marlowick/DevTote/internal/core/convert"
+	"github.com/Marlowick/DevTote/internal/l10n"
 )
 
 func TestPerformTruncatesLargeBody(t *testing.T) {
@@ -64,5 +68,64 @@ func TestPerformHonorsCancellation(t *testing.T) {
 	out := perform(ctx, convert.Request{Method: http.MethodGet, URL: "http://example.invalid"})
 	if out.err == nil || !strings.Contains(out.err.Error(), context.Canceled.Error()) {
 		t.Fatalf("cancellation error = %v", out.err)
+	}
+}
+
+func TestCurlPanelActionsAndResultCards(t *testing.T) {
+	cmd := `curl 'https://example.com/api?x=1' -H 'accept: */*'`
+	var s State
+	s.SetText(cmd)
+	out := &sent{
+		method:     "GET",
+		url:        s.req.URL,
+		status:     "200 OK",
+		headers:    "accept: */*\n",
+		body:       `{"ok":true}`,
+		structured: "{\n  \"ok\": true\n}\n",
+		took:       280 * time.Millisecond,
+	}
+	s.sent = out
+	s.page = 1
+	var actionKey, actionText string
+	s.SetResultActions(func(c *ui.Context, key, text string, replace func() bool) {
+		actionKey, actionText = key, text
+		ui.Row(c.Key(key)).Shrink(0).Gap(6).Children(func() {
+			ui.Button(c.Key(key+"-copy"), l10n.T("panel.action.copy")).Height(24)
+			ui.Button(c.Key(key+"-save"), l10n.T("panel.action.saveAs")).Height(24)
+		})
+	})
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.DisableAnimations()
+		s.View(c, cmd, nil)
+	}, 720, 500)
+	tester.Frame()
+	if actionKey != "curl-answer-json" || actionText != out.structured {
+		t.Fatalf("json result actions = key %q text %q, want the structured body", actionKey, actionText)
+	}
+	if !tester.HasText(l10n.T("panel.action.copy")) || !tester.HasText(l10n.T("panel.action.saveAs")) {
+		t.Fatalf("result actions missing from answer header: %v", tester.Texts())
+	}
+	if err := tester.Click(l10n.T("curl.copyURL")); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if got := tester.Clipboard(); got != s.req.URL {
+		t.Fatalf("copied URL = %q, want %q", got, s.req.URL)
+	}
+
+	s.page = 0
+	tester.Frame()
+	wantRaw := out.status + "\n" + out.headers + "\n" + out.body
+	if actionKey != "curl-answer-raw" || actionText != wantRaw {
+		t.Fatalf("raw result actions = key %q text %q, want the raw response", actionKey, actionText)
+	}
+}
+
+func TestRequestHeightClampsToCompactCard(t *testing.T) {
+	if got := requestHeight("GET /\n"); got != 44 {
+		t.Fatalf("short request height = %v, want 44", got)
+	}
+	if got := requestHeight(strings.Repeat("header: value\n", 30)); got != 132 {
+		t.Fatalf("long request height = %v, want cap 132", got)
 	}
 }

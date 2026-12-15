@@ -108,10 +108,11 @@ func (a *App) dropDraft(path string) {
 }
 
 // dropDraftOf forgets the draft of a tab that was saved: the one of the file
-// it now has, and the one it had under the name it had before a Save As
-// moved it. A tab whose text is still unsaved keeps nothing to restore, so
-// an empty document does not keep its draft either.
-func (a *App) dropDraftOf(e *editorTool.Tab) {
+// it now has, the one it had under the name it had before a Save As moved
+// it, and an untitled draft under the tab's ID. A tab whose text is still
+// unsaved keeps nothing to restore, so an empty document does not keep its
+// draft either.
+func (a *App) dropDraftOf(e *editorTool.Tab, previousPaths ...string) {
 	if e == nil {
 		return
 	}
@@ -121,6 +122,9 @@ func (a *App) dropDraftOf(e *editorTool.Tab) {
 	}
 	if path := e.Location(); path != "" {
 		_ = os.Remove(filepath.Join(dir, draftKey(path, 0)+".json"))
+	}
+	for _, path := range previousPaths {
+		a.dropDraft(path)
 	}
 	_ = os.Remove(filepath.Join(dir, draftKey("", e.ID())+".json"))
 }

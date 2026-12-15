@@ -40,15 +40,17 @@ func (t *Tab) StatusItems() []workspace.StatusItem {
 		})
 	}
 
-	items = append(items, workspace.StatusItem{
-		ID:     "swap",
-		Kind:   workspace.StatusAction,
-		Label:  l10n.T("diff.swap"),
-		Detail: l10n.T("diff.swapStatusHint"),
-		Run: func() {
-			t.old, t.new = t.new, t.old
-			t.comparedOld, t.comparedNew = "", ""
-		},
-	})
+	if t.entry == NewDiff || !t.pasteOpen {
+		items = append(items, workspace.StatusItem{
+			ID:     "swap",
+			Kind:   workspace.StatusAction,
+			Label:  l10n.T("diff.swap"),
+			Detail: l10n.T("diff.swapStatusHint"),
+			Run: func() {
+				t.old, t.new = t.new, t.old
+				t.comparedOld, t.comparedNew = "", ""
+			},
+		})
+	}
 	return items
 }

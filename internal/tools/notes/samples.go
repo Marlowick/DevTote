@@ -1,6 +1,7 @@
 package notes
 
 import (
+	"bytes"
 	"embed"
 	"os"
 	"path/filepath"
@@ -72,6 +73,12 @@ func embeddedFile(name string) []byte {
 	data, err := samplesFS.ReadFile(name)
 	if err != nil {
 		panic("notes: embedded sample " + name + ": " + err.Error())
+	}
+	// A Windows checkout may hand the compiler CRLF line endings. The
+	// guides are compared byte-for-byte with files written by the app and
+	// parsed by tests expecting LF, so normalize them once here.
+	if bytes.Contains(data, []byte("\r\n")) {
+		data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
 	}
 	return data
 }

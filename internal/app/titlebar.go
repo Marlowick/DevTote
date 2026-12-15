@@ -68,9 +68,9 @@ func (a *App) paletteEntry(c *ui.Context, t *ui.Theme) {
 	entry := ui.Row(c.Key("palette-entry")).Shrink(0).Height(searchBarHeight).
 		Width(360).MaxWidthPercent(70).Radius(uitheme.RadiusSmall).Gap(8).AlignItems(ui.Center).
 		Padding(0, 12).
-		Focusable().Role(ui.RoleButton).Label(l10n.T("app.searchCommands"))
+		Focusable().Role(ui.RoleButton).Label(l10n.T("app.searchCommands")).Cursor(ui.CursorPointer)
 	entry.Background(uitheme.HeaderField(t)).Border(1, uitheme.HeaderBorder(t))
-	if entry.Hovered() {
+	if entry.Pressed() || entry.Hovered() {
 		entry.Background(uitheme.HeaderFieldHover(t))
 	}
 	entry.Children(func() {

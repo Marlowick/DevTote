@@ -134,6 +134,9 @@ func (s *State) RunContext(ctx context.Context, document string, done func(func(
 			runErr = errors.New(res.Error())
 		}
 		if runErr != nil {
+			if errors.Is(runErr, shell.ErrNotFound) {
+				runErr = errors.New(l10n.Tf("panel.programMissing", map[string]any{"program": Command}))
+			}
 			done(func() { s.image.SetResult(nil, runErr, text, time.Since(started)) })
 			return
 		}

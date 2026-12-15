@@ -158,3 +158,46 @@ func relativeLuminance(c ui.Color) float64 {
 	}
 	return 0.2126*channel(c.R) + 0.7152*channel(c.G) + 0.0722*channel(c.B)
 }
+
+func TestEditorMarkdownIsCloserToTheEditor(t *testing.T) {
+	base := Light()
+	doc := Markdown(base)
+	ed := EditorMarkdown(base)
+	if ed.FontSize != 14 || ed.LineHeight != 1.45 {
+		t.Fatalf("editor preview body = %v/%v, want 14/1.45", ed.FontSize, ed.LineHeight)
+	}
+	// Body line height stays within a DIP of the 13-DIP editor's 1.5 rhythm.
+	if line := ed.FontSize * ed.LineHeight; math.Abs(float64(line-13*1.5)) > 1 {
+		t.Errorf("editor preview line height = %.1f, want near 19.5", line)
+	}
+	if code := ed.FontSize * ed.CodeSize; math.Abs(float64(code-13)) > 0.3 {
+		t.Errorf("editor preview code size = %.1f, want near the editor's 13", code)
+	}
+	if ed.Headings[0].Size >= doc.Headings[0].Size {
+		t.Errorf("editor heading scale %v is not tighter than document %v", ed.Headings[0].Size, doc.Headings[0].Size)
+	}
+	if ed.BlockSpacing >= doc.BlockSpacing || ed.BlockSpacing <= 0 {
+		t.Errorf("editor block spacing = %v, want tighter than %v", ed.BlockSpacing, doc.BlockSpacing)
+	}
+	if ed.Headings[0].Size <= ed.Headings[1].Size || ed.Headings[1].Size <= ed.Headings[2].Size {
+		t.Errorf("editor heading hierarchy = %+v", ed.Headings)
+	}
+}
+
+func TestEditorMarkdownColumnUsesEditorPadding(t *testing.T) {
+	tester := ui.NewTester(func(c *ui.Context) {
+		EditorMarkdownColumn(c, "md", func() {
+			ui.Box(c).FillWidth().Height(4).Role(ui.RoleGroup).Label("probe")
+		})
+	}, 800, 160)
+	probe, ok := tester.Access("probe")
+	if !ok {
+		t.Fatal("editor preview probe is missing")
+	}
+	if probe.Bounds.W != 800-32 {
+		t.Errorf("editor preview width = %v, want the pane less 16 DIPs each side", probe.Bounds.W)
+	}
+	if probe.Bounds.X != 16 || probe.Bounds.Y != 8 {
+		t.Errorf("editor preview origin = (%.1f, %.1f), want (16, 8)", probe.Bounds.X, probe.Bounds.Y)
+	}
+}

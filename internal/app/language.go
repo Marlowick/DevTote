@@ -19,6 +19,7 @@ func (a *App) setLanguage(id string) {
 	case cmdLangChinese:
 		mygo.App.SetLocale("zh-Hans")
 	}
+	a.invalidateSettingsPresets()
 }
 
 // languageMenu returns explicit radio choices rather than a one-way toggle.

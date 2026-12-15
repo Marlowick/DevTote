@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"github.com/Marlowick/DevTote/internal/core/settings"
 	"github.com/Marlowick/DevTote/internal/tools/notes"
@@ -71,6 +73,21 @@ func contains(s, part string) bool {
 	return strings.Contains(s, part)
 }
 
+// storedNotesDir reads the notes folder from settings.json after decoding,
+// so a Windows path (whose backslashes JSON escapes) is compared as the
+// path it represents rather than as raw JSON text.
+func storedNotesDir(path string) (string, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	var dataSettings settings.Settings
+	if err := json.Unmarshal(data, &dataSettings); err != nil || dataSettings.NotesDir == "" {
+		return "", false
+	}
+	return dataSettings.NotesDir, true
+}
+
 func TestFirstNotesUseAsksForAFolderAndRemembersIt(t *testing.T) {
 	a, factories := commandTestApp(t, "en")
 	a.tools.Bind(a.ws.Registry(), factories)
@@ -116,7 +133,7 @@ func TestFirstNotesUseAsksForAFolderAndRemembersIt(t *testing.T) {
 	}
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if data, err := os.ReadFile(filepath.Join(dir, "settings.json")); err == nil && contains(string(data), chosen) {
+		if got, ok := storedNotesDir(filepath.Join(dir, "settings.json")); ok && sameDir(got, chosen) {
 			// The answer's goroutine finishes once it has drawn: everything
 			// a test shares with it is left alone from here.
 			time.Sleep(200 * time.Millisecond)
@@ -177,7 +194,7 @@ func TestFirstNewNoteWaitsForTheFolderItNeeds(t *testing.T) {
 	}
 	deadline = time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if data, err := os.ReadFile(settingsPath); err == nil && strings.Contains(string(data), dir) {
+		if got, ok := storedNotesDir(settingsPath); ok && sameDir(got, dir) {
 			// The answer's goroutine finishes once it has made the note and
 			// drawn: the tabs are left to it from here.
 			time.Sleep(200 * time.Millisecond)
@@ -187,4 +204,188 @@ func TestFirstNewNoteWaitsForTheFolderItNeeds(t *testing.T) {
 	}
 	data, err := os.ReadFile(settingsPath)
 	t.Errorf("stored settings = %s (%v), want the chosen folder %q", data, err, dir)
+}
+
+func TestNotesDirFromSettingsLoadsAfterRestart(t *testing.T) {
+	a, factories := commandTestApp(t, "en")
+	a.tools.Bind(a.ws.Registry(), factories)
+	t.Cleanup(func() { _ = a.ws.CloseAll() })
+
+	dir := t.TempDir()
+	notesDir := filepath.Join(dir, "notes")
+	if err := os.MkdirAll(notesDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(notesDir, "saved.md"), []byte("# Saved\n\nSaved prose.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := filepath.Join(dir, "settings.json")
+	store := settings.Open(settingsPath)
+	if err := store.SetNotesDir(notesDir); err != nil {
+		t.Fatal(err)
+	}
+	a.opts.SettingsPath = settingsPath
+	a.loadSettings()
+
+	a.loadNotes()
+	readNotes(t, a)
+	if a.notes == nil {
+		t.Fatal("notes folder from settings was never read")
+	}
+	a.openNotesSearch()
+	found := false
+	for _, item := range a.noteItems {
+		if item.Title == "Saved" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("search items after restart = %+v, want Saved", a.noteItems)
+	}
+
+	a.noteSearch.Open = false
+	a.openDialog = func(mygo.OpenDialogOptions) ([]string, error) { return nil, nil }
+	a.newNote()
+	nb := a.notebookTab()
+	if nb == nil || nb.Len() != 1 {
+		t.Fatalf("new note after restart: notebook=%v len=%d", nb != nil, func() int {
+			if nb == nil {
+				return -1
+			}
+			return nb.Len()
+		}())
+	}
+}
+
+func TestNotesSearchWithoutFolderShowsChooseAction(t *testing.T) {
+	a, _ := commandTestApp(t, "en")
+	a.bar = workspace.NewBarState()
+	a.reloadInline = true
+	a.openDialog = func(mygo.OpenDialogOptions) ([]string, error) { return nil, nil }
+	a.openNotesSearch()
+	time.Sleep(30 * time.Millisecond)
+	a.reload(func() {})
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.DisableAnimations()
+		a.notesSearchView(c)
+	}, 700, 500)
+	tester.Frame()
+	if !tester.HasText(l10nText("notes.noFolderTitle")) || !tester.HasText(l10nText("notes.chooseFolder")) {
+		t.Fatalf("no-folder notes palette = %q, want a choose-folder state", tester.Texts())
+	}
+}
+
+func TestNewNoteAfterRestartLoadsConfiguredNotesFolder(t *testing.T) {
+	a, factories := commandTestApp(t, "en")
+	a.tools.Bind(a.ws.Registry(), factories)
+	t.Cleanup(func() { _ = a.ws.CloseAll() })
+	a.bar = workspace.NewBarState()
+
+	dir := t.TempDir()
+	notesDir := filepath.Join(dir, "notes")
+	if err := os.MkdirAll(notesDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(notesDir, "saved.md"), []byte("# Saved\n\nSaved prose.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := filepath.Join(dir, "settings.json")
+	store := settings.Open(settingsPath)
+	if err := store.SetNotesDir(notesDir); err != nil {
+		t.Fatal(err)
+	}
+	a.opts.SettingsPath = settingsPath
+	a.loadSettings()
+	if a.notes != nil {
+		t.Fatal("startup read the notes folder eagerly")
+	}
+
+	// The person goes straight to New note; no search has loaded the index.
+	a.newNote()
+	readNotes(t, a)
+	nb := a.notebookTab()
+	if nb == nil || nb.Len() != 1 {
+		t.Fatalf("new note after restart: notebook=%v len=%d", nb != nil, func() int {
+			if nb == nil {
+				return -1
+			}
+			return nb.Len()
+		}())
+	}
+	if got := filepath.Dir(nb.Editors()[0].Path()); filepath.Clean(got) != filepath.Clean(notesDir) {
+		t.Fatalf("new note path = %q, want inside %q", nb.Editors()[0].Path(), notesDir)
+	}
+	for _, toast := range a.toasts {
+		t.Errorf("unexpected toast: %s", toast.Title)
+	}
+}
+
+func TestGuidesBeforeFirstNewNoteAsksForNotesFolder(t *testing.T) {
+	a, factories := commandTestApp(t, "en")
+	a.tools.Bind(a.ws.Registry(), factories)
+	t.Cleanup(func() { _ = a.ws.CloseAll() })
+	a.bar = workspace.NewBarState()
+	a.reloadInline = true
+
+	root := t.TempDir()
+	a.store = settings.Open(filepath.Join(root, "settings.json"))
+	a.openGuides()
+	readNotes(t, a)
+	guideNotebook := a.notebookTab()
+	if guideNotebook == nil || guideNotebook.Len() == 0 {
+		t.Fatal("the tutorials did not open")
+	}
+
+	chosen := filepath.Join(root, "my-notes")
+	asked := make(chan struct{}, 1)
+	a.openDialog = func(mygo.OpenDialogOptions) ([]string, error) {
+		asked <- struct{}{}
+		return []string{chosen}, nil
+	}
+	a.newNote()
+	select {
+	case <-asked:
+	case <-time.After(3 * time.Second):
+		t.Fatal("New Note after the tutorials did not ask for a notes folder")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if guideNotebook.Len() == 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if guideNotebook.Len() != 1 {
+		t.Fatalf("notebook holds %d notes after choosing a folder, want 1", guideNotebook.Len())
+	}
+	if got := filepath.Dir(guideNotebook.Editors()[0].Path()); filepath.Clean(got) != filepath.Clean(chosen) {
+		t.Fatalf("new note path = %q, want inside chosen folder %q", guideNotebook.Editors()[0].Path(), chosen)
+	}
+	// Let the dialog goroutine finish its draw before the tabs close.
+	time.Sleep(200 * time.Millisecond)
+}
+
+func TestNotesSearchAfterGuidesStillAsksForFolder(t *testing.T) {
+	a, factories := commandTestApp(t, "en")
+	a.tools.Bind(a.ws.Registry(), factories)
+	t.Cleanup(func() { _ = a.ws.CloseAll() })
+	a.bar = workspace.NewBarState()
+	a.reloadInline = true
+	a.store = settings.Open(filepath.Join(t.TempDir(), "settings.json"))
+	a.openGuides()
+	readNotes(t, a)
+	if a.notes == nil || a.notes.Dir != "" {
+		t.Fatalf("guide index = %+v, want guide-only index", a.notes)
+	}
+	a.openDialog = func(mygo.OpenDialogOptions) ([]string, error) { return nil, nil }
+	a.openNotesSearch()
+	time.Sleep(30 * time.Millisecond)
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.DisableAnimations()
+		a.notesSearchView(c)
+	}, 700, 500)
+	tester.Frame()
+	if !tester.HasText(l10nText("notes.noFolderTitle")) {
+		t.Fatalf("search after tutorials = %q, want a choose-folder state", tester.Texts())
+	}
 }

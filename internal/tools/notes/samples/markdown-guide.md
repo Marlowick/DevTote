@@ -59,8 +59,9 @@ heading: [flowcharts](note:mermaid-guide.md#flowcharts).
 > WARNING and CAUTION.
 
 > [!WARNING]
-> The source of a diagram runs in a local program as it scrolls into
-> view: read it before you open a note you do not trust.
+> A Mermaid or PlantUML block in a file outside your notes folder is rendered
+> by a local program only after you allow it for that document. Read the
+> diagram's source before allowing it.
 
 ## Code
 

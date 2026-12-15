@@ -40,7 +40,8 @@ func All(locale string) []Guide {
 		if err != nil {
 			continue
 		}
-		out = append(out, Guide{File: name, Text: string(data)})
+		text := strings.ReplaceAll(string(data), "\r\n", "\n")
+		out = append(out, Guide{File: name, Text: text})
 	}
 	return out
 }

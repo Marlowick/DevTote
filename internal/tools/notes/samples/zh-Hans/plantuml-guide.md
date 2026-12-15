@@ -6,9 +6,9 @@ tags: [指南, 图表, plantuml]
 # PlantUML 指南
 
 PlantUML 用文字编写 UML。在文档旁按 `Cmd+K` 打开 **PlantUML** 工具，
-粘贴下面的代码块并选择**运行**。渲染器是本地 `plantuml` 程序；它不在 PATH 中时，
-可在 `settings.json` 中设置路径。笔记中的代码块滚动到可见区域时会由本地渲染器绘制，
-同一代码块也可在 PlantUML 面板中打开。
+粘贴下面的代码块并选择**渲染图表**。渲染器是本地 `plantuml` 程序；它不在 PATH 中时，
+可在“设置 → 可选程序”中指定路径，或在 `settings.json` 的 `commands` 中填写路径。
+允许渲染后，笔记中的代码块滚动到可见区域时会由本地渲染器渲染；同一代码块也可在 PlantUML 面板中打开。
 
 ## 时序图
 

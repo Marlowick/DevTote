@@ -40,9 +40,16 @@ them:
 | `TextTitle` | 16 | sheet, card, and panel titles |
 | `TextDisplay` | 20 | dialog titles and prominent headings |
 
-Markdown body copy is 16 DIPs with a 1.5 line height. Its heading scale runs
-from 32 DIPs at level one to 14 DIPs at level six; levels one and two carry
-GitHub's bottom rule.
+The document Markdown theme (notes and Help) uses 16-DIP body copy with a
+1.5 line height. Its heading scale runs from 32 DIPs at level one to 14 DIPs
+at level six; levels one and two carry GitHub's bottom rule.
+
+The editor's Markdown preview and split view use a compact variant of that
+theme so the rendered text reads as the same document as its source: 14-DIP
+body copy with a 1.45 line height, code at the editor's 13-DIP rhythm, a
+tighter heading scale, and 8/16-DIP padding instead of the centered reading
+measure. Source and preview keep the same left edge and top rhythm when
+switching or sitting side by side.
 
 ## Shape and spacing
 
@@ -91,7 +98,7 @@ contrast, and shapes; visual regressions require this checklist.
 ## Boundaries
 
 Native operating-system menus, file pickers, and message dialogs keep the
-platform's presentation. Diagram renderers such as Mermaid and PlantUML draw
-their own documents, using the theme's background and light/dark preset where
-their API permits. User-authored Markdown and code retain their own content
+platform's presentation. Diagram renderers such as Mermaid and PlantUML render
+the diagrams in their own style, using the theme's background and light/dark
+preset where their API permits. User-authored Markdown and code retain their own content
 and structure.

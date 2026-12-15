@@ -26,7 +26,11 @@ Notes are Markdown files. Use **Notes → New note** to create one, or **Notes �
 
 ## Choose the notes folder
 
-Set `notesDir` in `settings.json`, or use **Notes → Choose notes folder…**. The selected folder is used for reading and creating notes. Existing files are not moved automatically. Save any edited notes before changing the folder.
+Open **Settings** with **Cmd/Ctrl+,**, or use **Notes → Choose notes folder…**. The folder is stored as `notesDir` in `settings.json` and is used for reading and creating notes. Existing files are not moved automatically. Save any edited notes before changing the folder.
+
+## Settings
+
+Open **Settings** from the application menu or with **Cmd/Ctrl+,**. The page collects appearance, language, interface font, the notes folder, JQ and regex presets, optional programs, and the settings file, including opening or reloading `settings.json`. Help is kept for the user guide, tutorials, and keyboard shortcuts.
 
 ## Shortcuts
 

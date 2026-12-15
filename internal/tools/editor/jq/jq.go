@@ -146,8 +146,15 @@ type State struct {
 	cancel context.CancelFunc
 	// output is the read-only editor of the answer, kept across frames.
 	output *uieditor.State
+	// resultActions builds the row that copies or saves the answer.
+	resultActions func(*ui.Context, string, string, func() bool)
 	// took is how long the last run took, in words.
 	took string
+}
+
+// SetResultActions gives the panel the editor's row of result actions.
+func (s *State) SetResultActions(fn func(*ui.Context, string, string, func() bool)) {
+	s.resultActions = fn
 }
 
 // SetRecipes gives the panel the filters a person keeps at hand, from the
@@ -600,6 +607,9 @@ func (s *State) viewAnswer(c *ui.Context, theme *ui.Theme) {
 		// face without the highlighting.
 		s.output.Buffer.SetLanguage(lang)
 		ui.Column(c.Key("answer-view")).Fill().Children(func() {
+			if s.resultActions != nil && text != "" {
+				s.resultActions(c, "jq-actions", text, nil)
+			}
 			uieditor.View(c.Key("out"), s.output).Fill()
 		})
 	})

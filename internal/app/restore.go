@@ -249,12 +249,10 @@ func (a *App) openPathQuietly(path, mode string) bool {
 	if mode != "" {
 		e.SetMode(editorTool.Mode(mode))
 	}
-	// The note the file is: a document read from the person's notes folder
-	// draws its diagrams without asking. A tab made here was not opened
-	// through App.open, which is where the others learn the folder.
-	if dir := a.notesDirValue(); dir != "" {
-		e.SetNotesFolder(dir)
-	}
+	// A restored tab gets the same lifecycle hooks as one made by
+	// App.open: its notes folder, diagram trust prompt, tool histories and
+	// redraw callbacks.
+	a.attachFileTab(e)
 	return true
 }
 

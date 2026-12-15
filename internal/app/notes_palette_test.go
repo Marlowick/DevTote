@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/Marlowick/DevTote/internal/l10n"
 	"github.com/Marlowick/DevTote/internal/workspace"
 )
 
@@ -31,6 +32,9 @@ func TestNotesPaletteStartsScopedAndBackspaceClearsIt(t *testing.T) {
 	}, 1100, 760, ui.TesterOptions{})
 	tt.SetTitleBar(ui.TitleBar{Height: 48, Left: 70})
 	tt.Frame()
+	if !tt.HasText(l10n.T("notes.commandScopeHint")) {
+		t.Fatalf("notes-scoped palette does not show its hint: %q", tt.Texts())
+	}
 	tt.Type("new")
 	tt.Frame()
 	if a.palette.Scope != commandScopeNotes {

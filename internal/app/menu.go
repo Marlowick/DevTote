@@ -47,7 +47,11 @@ func (a *App) appMenu() *mygo.MenuItem {
 			Click: func(*mygo.MenuItem, *mygo.Window) { a.showAbout() },
 		},
 		mygo.Separator(),
-		a.commandMenuItem(cmdSettings, "CmdOrCtrl+,"),
+		{
+			Label:       l10n.T("menu.settings"),
+			Accelerator: "CmdOrCtrl+,",
+			Click:       func(*mygo.MenuItem, *mygo.Window) { a.run(cmdSettings) },
+		},
 		mygo.Separator(),
 		{Role: mygo.RoleServices},
 		mygo.Separator(),
@@ -71,7 +75,7 @@ func (a *App) fileMenu() *mygo.MenuItem {
 		},
 		{
 			Label:       l10n.T("menu.newFromMode"),
-			Accelerator: "Ctrl+Alt+Cmd+N",
+			Accelerator: newFromModeAccelerator(),
 			Click:       func(*mygo.MenuItem, *mygo.Window) { a.openNewFilePicker() },
 		},
 		mygo.Separator(),
@@ -154,30 +158,13 @@ func (a *App) notesMenu() *mygo.MenuItem {
 	}}
 }
 
-// helpMenu builds Help: the guide, the keys, the optional programs, and the
-// two places the settings file is opened and read again from.
+// helpMenu builds Help: the guide, the tutorials, and the keyboard list.
+// Preferences live in the application menu's Settings page, not here.
 func (a *App) helpMenu() *mygo.MenuItem {
 	return &mygo.MenuItem{Label: l10n.T("menu.help"), Role: mygo.RoleHelp, Submenu: []*mygo.MenuItem{
 		{Label: l10n.T("help.guide"), Click: func(*mygo.MenuItem, *mygo.Window) { a.showHelp() }},
 		{Label: l10n.T("help.tutorials"), Click: func(*mygo.MenuItem, *mygo.Window) { a.openGuides() }},
 		{Label: l10n.T("help.shortcuts"), Click: func(*mygo.MenuItem, *mygo.Window) { a.showShortcuts() }},
-		{Label: l10n.T("help.helpers"), Click: func(*mygo.MenuItem, *mygo.Window) { a.showHelpers() }},
-		mygo.Separator(),
-		{
-			Label: l10n.T("menu.openSettings"),
-			Click: func(*mygo.MenuItem, *mygo.Window) {
-				if a.store == nil {
-					return
-				}
-				if err := mygo.Shell.OpenPath(a.store.Path()); err != nil {
-					a.toastError(l10n.Tf("app.settingsOpenFailed", map[string]any{"error": err.Error()}))
-				}
-			},
-		},
-		{
-			Label: l10n.T("menu.reloadSettings"),
-			Click: func(*mygo.MenuItem, *mygo.Window) { a.reloadSettings() },
-		},
 	}}
 }
 

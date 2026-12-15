@@ -58,6 +58,7 @@ const (
 	darkFgDefault     = "#e6edf3"
 	darkFgMuted       = "#8b949e"
 	darkAccent        = "#2f81f7"
+	darkAccentInk     = "#79c0ff"
 	darkAccentHover   = "#388bfd"
 	darkAccentPressed = "#388bfd"
 	darkAccentSubtle  = "#1f6feb33"
@@ -244,7 +245,10 @@ func SecondaryContainer(t *ui.Theme) ui.Color {
 
 func OnSecondaryContainer(t *ui.Theme) ui.Color {
 	if t.Dark {
-		return ui.Hex(darkAccent)
+		// The subtle accent fill is lighter than the canvas, so the accent
+		// itself loses contrast on small selected labels; the brighter ink
+		// keeps them readable while staying in the same blue family.
+		return ui.Hex(darkAccentInk)
 	}
 	return ui.Hex(lightAccent)
 }

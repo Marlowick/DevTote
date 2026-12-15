@@ -193,14 +193,14 @@ func (s *State) viewPicture(c *ui.Context, theme *ui.Theme, running bool) {
 	case s.err != nil:
 		// The tool that could not draw says why, in the app's way of
 		// saying a thing failed rather than in its own.
-		components.Error(c, theme, "error", s.err.Error())
+		components.ErrorTitled(c, theme, "error", l10n.T("picture.failedTitle"), s.err.Error())
 	case len(s.data) == 0:
 		components.Empty(c, theme, "idle", l10n.T("picture.empty.title"),
 			l10n.T("picture.empty.body"), nil)
 	default:
 		src, err := s.decoded()
 		if err != nil {
-			components.Error(c, theme, "bad", l10n.Tf("picture.decodeFailed", map[string]any{"error": err.Error()}))
+			components.ErrorTitled(c, theme, "bad", l10n.T("picture.failedTitle"), l10n.Tf("picture.decodeFailed", map[string]any{"error": err.Error()}))
 			return
 		}
 		scroll := ui.Scroll(c.Key("picture-scroll")).Grow(1).FillWidth()

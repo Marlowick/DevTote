@@ -10,12 +10,11 @@ runs with DevTote's operating-system permissions.
 - Opening, editing, parsing, and previewing ordinary text does not run a
   document as code.
 - A fenced Mermaid or PlantUML block of a file from outside the notes folder
-  draws only after you allow it for that note: opening it shows the fence as
-  source, and the program starts once you press **Allow this note's
-  diagrams**. The answer is the document's, asked once per note and again when
-  its words change, so such a file runs nothing just by being opened or
-  scrolled.
-- Notes read from your notes folder draw their diagrams without asking: the
+  renders only after you allow it for that document: opening it shows the fence
+  as source, and the program starts once you press **Allow and render**. The
+  answer is the document's, asked once per document and again when its text
+  changes, so such a file runs nothing just by being opened or scrolled.
+- Notes read from your notes folder render their diagrams without asking: the
   text is your own, written and kept here, and being questioned about every
   note you open would be questioning your own work. A tutorial bundled with
   the app, and a file opened from elsewhere, are asked about.

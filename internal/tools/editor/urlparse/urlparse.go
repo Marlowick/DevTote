@@ -43,6 +43,8 @@ type State struct {
 	// saveRequested says Apply was pressed, which the editor reads to
 	// write the URL into its text.
 	saveRequested bool
+	// copied says the full URL was just copied, for feedback.
+	copied bool
 }
 
 // View builds the panel: the URL's parts, each editable, and what to do
@@ -99,6 +101,7 @@ func (s *State) sync(document string) {
 	s.err = nil
 	s.parts = p
 	s.path = p.Path
+	s.copied = false
 }
 
 // firstURL returns the URL the document holds: its first line that is one,
@@ -232,56 +235,68 @@ func (s *State) ordered() []int {
 func (s *State) viewParamRow(c *ui.Context, theme *ui.Theme, row int, p *urlx.Param) {
 	key := "p-" + itoa(row)
 	valueKey := key + "-value"
-	ui.Column(c.Key(key)).Shrink(0).Gap(2).Children(func() {
-		// The name, and the buttons that act on this parameter.
-		ui.Row(c.Key("row")).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
-			s.viewName(c, theme, key, row, p)
-			if p.LooksJSON() {
-				ui.Text(c, "JSON").FontSize(11).TextColor(theme.TextMuted)
+	ui.Row(c.Key(key)).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
+		s.viewName(c, theme, key, row, p)
+		if s.editing == valueKey {
+			box := ui.TextAreaBase(c.Key("value-box"), &p.Value)
+			box.Grow(1).MinWidth(0).Lines(1, 10)
+			box.Padding(5, 8).Radius(uitheme.RadiusSmall).Background(uitheme.Field(theme)).
+				Border(1, theme.Accent).FontSize(12)
+			box.Label(l10n.Tf("url.paramValue", map[string]any{"name": p.Name}))
+			box.AutoFocus()
+			box.Wrap()
+			if box.Changed() {
+				s.edited()
 			}
-			ui.Box(c).Grow(1)
-			s.viewValueButtons(c, theme, valueKey, p)
-			if row >= 0 {
-				remove := ui.Box(c.Key("remove")).Padding(3, 8).Radius(uitheme.RadiusSmall).
-					Focusable().Role(ui.RoleButton).
-					Label(l10n.Tf("url.removeParam", map[string]any{"name": p.Name}))
-				remove.Children(func() {
-					ui.Text(c, l10n.T("url.remove")).FontSize(11).TextColor(theme.TextMuted)
-				})
-				if remove.Hovered() {
-					remove.Background(uitheme.SurfaceHigh(theme))
-				}
-				if remove.Clicked() {
-					s.removeParam(*p)
-					return
-				}
+		} else {
+			shown := p.Value
+			if shown == "" {
+				shown = "—"
 			}
-		})
-		// The value: what it holds, wrapped over as many lines as it
-		// takes, so that a long one — an escaped object, a sentence —
-		// reads whole rather than cut at the panel's width. It is a box
-		// of its own, and only an Edit turns it into one to type in.
-		ui.Row(c.Key("value-line")).Shrink(0).FillWidth().Padding(0, 0, 0, 66).
-			Children(func() {
-				if s.editing == valueKey {
-					box := ui.TextAreaBase(c.Key("value-box"), &p.Value)
-					box.Lines(1, 10)
-					box.Padding(6, 8).Radius(uitheme.RadiusSmall).Background(uitheme.SurfaceHigh(theme)).
-						Border(1, theme.Border).FontSize(12)
-					box.Label(l10n.Tf("url.paramValue", map[string]any{"name": p.Name}))
-					box.AutoFocus()
-					box.Wrap()
-					if box.Changed() {
-						s.edited()
-					}
-					return
-				}
-				shown := p.Value
-				if shown == "" {
-					shown = "—"
-				}
-				ui.Text(c, shown).FontSize(11).Wrap()
+			value := ui.Box(c.Key("value")).Grow(1).MinWidth(0).Padding(5, 8).
+				Radius(uitheme.RadiusSmall).Background(uitheme.Field(theme)).
+				Border(1, uitheme.FieldBorder(theme)).Focusable().Role(ui.RoleButton).
+				Label(l10n.Tf("url.editValue", map[string]any{"name": p.Name})).
+				Tooltip(l10n.Tf("url.editValue", map[string]any{"name": p.Name}))
+			value.Children(func() { ui.Text(c, shown).FontSize(12).Wrap() })
+			if value.Hovered() || s.editing == valueKey {
+				value.Border(1, theme.Accent)
+			}
+			if value.Clicked() {
+				s.editing = valueKey
+			}
+		}
+		if p.LooksJSON() {
+			ui.Text(c, "JSON").FontSize(11).TextColor(theme.TextMuted)
+		}
+		if p.Value != "" {
+			clear := ui.Box(c.Key("clear")).Padding(3, 8).Radius(uitheme.RadiusSmall).
+				Focusable().Role(ui.RoleButton).Label(l10n.Tf("url.clearValue", map[string]any{"name": p.Name}))
+			clear.Children(func() { ui.Text(c, "×").FontSize(12).TextColor(theme.TextMuted) })
+			if clear.Hovered() {
+				clear.Background(uitheme.SurfaceHigh(theme))
+			}
+			if clear.Clicked() {
+				p.Value = ""
+				s.editing = ""
+				s.edited()
+			}
+		}
+		if row >= 0 {
+			remove := ui.Box(c.Key("remove")).Padding(3, 8).Radius(uitheme.RadiusSmall).
+				Focusable().Role(ui.RoleButton).
+				Label(l10n.Tf("url.removeParam", map[string]any{"name": p.Name}))
+			remove.Children(func() {
+				ui.Text(c, l10n.T("url.remove")).FontSize(11).TextColor(theme.TextMuted)
 			})
+			if remove.Hovered() {
+				remove.Background(uitheme.SurfaceHigh(theme))
+			}
+			if remove.Clicked() {
+				s.removeParam(*p)
+				return
+			}
+		}
 	})
 	if row < 0 && p.Name != "" {
 		s.addParam(*p)
@@ -293,7 +308,7 @@ func (s *State) viewParamRow(c *ui.Context, theme *ui.Theme, row int, p *urlx.Pa
 func (s *State) viewName(c *ui.Context, theme *ui.Theme, key string, row int, p *urlx.Param) {
 	nameKey := key + "-name"
 	if s.editing == nameKey {
-		in := ui.TextInput(c.Key("name-in"), &p.Name).Width(120).FontSize(12).Radius(uitheme.RadiusSmall)
+		in := ui.TextInput(c.Key("name-in"), &p.Name).Width(112).FontSize(12).Radius(uitheme.RadiusSmall)
 		in.Label(l10n.T("url.paramName"))
 		in.AutoFocus()
 		if in.Changed() {
@@ -301,49 +316,16 @@ func (s *State) viewName(c *ui.Context, theme *ui.Theme, key string, row int, p 
 		}
 		return
 	}
-	row2 := ui.Box(c.Key("name")).Width(120).Padding(5, 8).Radius(uitheme.RadiusSmall).
-		Focusable().Role(ui.RoleButton).Label(l10n.Tf("url.editName", map[string]any{"name": p.Name}))
+	row2 := ui.Box(c.Key("name")).Width(112).Padding(5, 8).Radius(uitheme.RadiusSmall).
+		Background(uitheme.Field(theme)).Border(1, uitheme.FieldBorder(theme)).
+		Focusable().Role(ui.RoleButton).Label(l10n.Tf("url.editName", map[string]any{"name": p.Name})).
+		Tooltip(l10n.Tf("url.editName", map[string]any{"name": p.Name}))
 	row2.Children(func() { ui.Text(c, p.Name).FontSize(12).SingleLine() })
 	if row2.Hovered() {
-		row2.Background(uitheme.SurfaceHigh(theme))
+		row2.Border(1, theme.Accent)
 	}
 	if row2.Clicked() {
 		s.editing = nameKey
-	}
-}
-
-// viewValueButtons builds Edit and ×, which act on a parameter's value: Edit
-// opens it to be typed in, and × empties it.
-func (s *State) viewValueButtons(c *ui.Context, theme *ui.Theme, valueKey string, p *urlx.Param) {
-	edit := ui.Box(c.Key("edit")).Padding(3, 9).Radius(uitheme.RadiusSmall).
-		Focusable().Role(ui.RoleButton).Label(l10n.Tf("url.editValue", map[string]any{"name": p.Name}))
-	edit.Children(func() { ui.Text(c, l10n.T("url.edit")).FontSize(11).TextColor(theme.TextMuted) })
-	if s.editing == valueKey {
-		edit.Background(uitheme.SurfaceHigh(theme))
-	}
-	if edit.Hovered() {
-		edit.Background(uitheme.SurfaceHigh(theme))
-	}
-	if edit.Clicked() {
-		if s.editing == valueKey {
-			s.editing = ""
-		} else {
-			s.editing = valueKey
-		}
-	}
-	if p.Value == "" {
-		return
-	}
-	clear := ui.Box(c.Key("clear")).Padding(3, 8).Radius(uitheme.RadiusSmall).
-		Focusable().Role(ui.RoleButton).Label(l10n.Tf("url.clearValue", map[string]any{"name": p.Name}))
-	clear.Children(func() { ui.Text(c, "×").FontSize(12).TextColor(theme.TextMuted) })
-	if clear.Hovered() {
-		clear.Background(uitheme.SurfaceHigh(theme))
-	}
-	if clear.Clicked() {
-		p.Value = ""
-		s.editing = ""
-		s.edited()
 	}
 }
 
@@ -369,10 +351,24 @@ func (s *State) removeParam(p urlx.Param) {
 // viewActions builds what the panel offers: writing the URL back into the
 // document, and copying it.
 func (s *State) viewActions(c *ui.Context, theme *ui.Theme) {
+	preview := s.preview()
 	ui.Row(c.Key("url-actions")).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, s.preview()).FontSize(11).TextColor(theme.TextMuted).
-			SingleLine().MaxWidth(280)
+		ui.Text(c, preview).FontSize(11).TextColor(theme.TextMuted).
+			SingleLine().MaxWidth(220).Tooltip(preview).Selectable()
 		ui.Box(c).Grow(1)
+		copyLabel := l10n.T("url.copy")
+		if s.copied {
+			copyLabel = "✓"
+		}
+		copyButton := ui.Button(c.Key("copy"), copyLabel).Height(26)
+		copyButton.Label(l10n.T("url.copyHint"))
+		if copyButton.Clicked() {
+			c.Services().WriteClipboard(preview)
+			s.copied = true
+		}
+		if s.copied {
+			ui.Text(c, l10n.T("panel.action.copied")).FontSize(11).TextColor(theme.TextMuted)
+		}
 		if s.dirty {
 			save := ui.PrimaryButton(c.Key("save"), l10n.T("url.apply"))
 			save.Label(l10n.T("url.applyHint"))
@@ -390,7 +386,10 @@ func (s *State) preview() string { return s.parts.String() }
 
 // edited marks that a field changed, which shows the button that writes it
 // back.
-func (s *State) edited() { s.dirty = true }
+func (s *State) edited() {
+	s.dirty = true
+	s.copied = false
+}
 
 // SetQueryValue sets the value of the parameter at index i.
 func (s *State) SetQueryValue(i int, value string) {
@@ -410,7 +409,7 @@ func (s *State) Preview() string { return s.parts.String() }
 // SetText makes the panel read text as if the document held it, which the
 // editor does once it has written the URL back.
 func (s *State) SetText(text string) {
-	s.read = text
+	s.read = ""
 	s.sync(text)
 }
 

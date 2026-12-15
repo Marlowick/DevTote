@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -72,5 +74,26 @@ func TestReadDiffRejectsOversizeInput(t *testing.T) {
 	command := Read([]string{"diff"}, strings.NewReader("not a diff"), "test")
 	if command.Err != nil || command.Diff != "not a diff" {
 		t.Fatalf("ordinary diff input = %+v", command)
+	}
+}
+
+func TestReadFilesValidatesBeforeOpeningWindow(t *testing.T) {
+	dir := t.TempDir()
+	existing := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(existing, []byte("text"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	good := Read([]string{existing}, strings.NewReader(""), "test")
+	if good.Immediate || good.Err != nil || len(good.Files) != 1 || good.Files[0] != existing {
+		t.Fatalf("existing file command = %+v", good)
+	}
+	missing := filepath.Join(dir, "missing.txt")
+	bad := Read([]string{missing}, strings.NewReader(""), "test")
+	if !bad.Immediate || bad.ExitCode != 1 || bad.Err == nil || !strings.Contains(bad.Err.Error(), missing) {
+		t.Fatalf("missing file command = %+v", bad)
+	}
+	isDir := Read([]string{dir}, strings.NewReader(""), "test")
+	if !isDir.Immediate || isDir.ExitCode != 1 || isDir.Err == nil || !strings.Contains(isDir.Err.Error(), "directory") {
+		t.Fatalf("directory command = %+v", isDir)
 	}
 }

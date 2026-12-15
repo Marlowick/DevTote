@@ -283,8 +283,10 @@ func (t *Tab) panelBody(c *ui.Context) {
 	reload := t.dispatch
 	switch t.panel {
 	case panelJQ:
+		t.jq.SetResultActions(t.ResultActions)
 		t.jq.View(c, reload)
 	case panelRegex:
+		t.regex.SetResultActions(t.ResultActions)
 		t.regex.View(c, document)
 	case panelURL:
 		if save, ok := t.url.View(c, document); ok {
@@ -310,8 +312,10 @@ func (t *Tab) panelBody(c *ui.Context) {
 		t.codec.SetReplace(func(result string) { t.applyURL(result) })
 		t.codec.View(c, document)
 	case panelConvert:
+		t.conv.SetResultActions(t.ResultActions)
 		t.conv.View(c, document)
 	case panelCurl:
+		t.curl.SetResultActions(t.ResultActionsInline)
 		t.curl.ViewContext(t.lifetime, c, document, reload)
 	}
 }

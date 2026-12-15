@@ -32,6 +32,55 @@ func MarkdownColumn(c *ui.Context, key string, body func()) ui.Element {
 	})
 }
 
+// EditorMarkdownColumn builds the reading column of the editor's Markdown
+// preview and split view. It uses the same compact gutter as the source
+// editor instead of the centered reading measure of notes and help, so
+// switching between source and preview does not move or resize the text.
+func EditorMarkdownColumn(c *ui.Context, key string, body func()) ui.Element {
+	return ui.Column(c.Key(key)).FillWidth().Padding(8, 16).Children(func() {
+		ui.Column(c.Key(key + "-measure")).FillWidth().MinWidth(0).Children(func() {
+			body()
+			ui.Box(c.Key(key + "-tail")).Height(8)
+		})
+	})
+}
+
+// EditorMarkdown returns the compact Markdown theme of the editor preview
+// and split view. Its body is one step above the 13-DIP editor text and
+// shares the editor's line rhythm; headings and block spacing use a tighter
+// scale than the GitHub document theme, so the preview reads as the same
+// document as its source rather than a differently typeset page.
+func EditorMarkdown(t *ui.Theme) *markdown.Theme {
+	th := Markdown(t)
+	th.FontSize = 14
+	th.LineHeight = 1.45
+	th.CodeLineHeight = 1.5
+	th.CodeSize = 0.93
+	th.InlineCodeSize = 0.9
+	th.BlockSpacing = 0.75
+	th.ItemSpacing = 0.2
+	th.ListIndent = 1.5
+	th.QuoteBarWidth = 3
+	th.CodeBlockPadding = 0.75
+	th.TableCellPadding = [2]float32{0.6, 0.35}
+	sizes := [6]float32{1.55, 1.3, 1.15, 1, 0.93, 0.86}
+	weights := [6]int{600, 600, 600, 600, 600, 600}
+	tops := [6]float32{0.8, 0.9, 0.8, 0.7, 0.6, 0.5}
+	bottoms := [6]float32{0.35, 0.3, 0.25, 0.2, 0.15, 0.15}
+	for i := range th.Headings {
+		th.Headings[i] = markdown.HeadingStyle{
+			Size:   sizes[i],
+			Weight: weights[i],
+			Color:  th.Headings[i].Color,
+			Top:    tops[i],
+			Bottom: bottoms[i],
+			Rule:   i < 2,
+		}
+	}
+	th.Headings[5].Color = th.Muted
+	return th
+}
+
 // Document is the type and ink a GitHub document is read in. The notebook's
 // contents are set in it, so that the margin beside a note reads as part of
 // the document rather than as another panel, and cannot drift from the note

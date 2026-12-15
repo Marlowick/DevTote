@@ -11,8 +11,10 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/Marlowick/DevTote/internal/core/fileio"
@@ -55,8 +57,28 @@ func Read(args []string, stdin io.Reader, version string) Command {
 		if strings.HasPrefix(args[0], "-") {
 			return immediateError(fmt.Errorf("unknown option %s", args[0]), 2)
 		}
-		return Command{Files: args}
+		return readFiles(args)
 	}
+}
+
+// readFiles checks that every file named on the command line can be opened
+// before the window starts, so a typo reports in the terminal instead of a
+// dialog about a file that is no longer there.
+func readFiles(paths []string) Command {
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil {
+			var pe *os.PathError
+			if errors.As(err, &pe) {
+				err = pe.Err
+			}
+			return immediateError(fmt.Errorf("open %s: %w", path, err), 1)
+		}
+		if info.IsDir() {
+			return immediateError(fmt.Errorf("open %s: is a directory", path), 1)
+		}
+	}
+	return Command{Files: paths}
 }
 
 func immediateError(err error, code int) Command {
@@ -106,7 +128,7 @@ func readBounded(r io.Reader, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("input exceeds %d bytes", limit)
+		return nil, fmt.Errorf("input exceeds %d MiB", limit>>20)
 	}
 	return data, nil
 }

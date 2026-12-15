@@ -493,3 +493,10 @@ func TestWriteBackUsesTheRealSelectionDespiteRepeatedText(t *testing.T) {
 		t.Error("a write-back into the selection it came from was refused")
 	}
 }
+
+func TestMarkdownPreviewWrapsCodeBlocks(t *testing.T) {
+	tab := newPanelTabMode(t, Markdown)
+	if !tab.md.WrapCode {
+		t.Fatal("Markdown preview keeps long code lines behind horizontal scrolling")
+	}
+}

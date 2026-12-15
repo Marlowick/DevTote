@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -38,10 +39,11 @@ const noteItemPrefix = "note:"
 // command palette's, because the notes are searched by tags, fields and
 // expressions before the palette sees them.
 type noteSearchState struct {
-	Open     bool
-	Query    string
-	selected int
-	scroll   ui.ScrollState
+	Open       bool
+	Query      string
+	selected   int
+	selectedAt int
+	scroll     ui.ScrollState
 }
 
 // loadNotes reads the notes directory into the index and prepares the
@@ -56,10 +58,16 @@ func (a *App) loadNotes() {
 		a.askForNotesFolder()
 		return
 	}
-	if a.notesDir() == dir {
-		// The folder named is the one already held, or being read: reading
-		// it again would be two reads of one folder, and a second answer
-		// over the first.
+	a.notesMu.RLock()
+	ix, loadingDir := a.notes, a.noteReadDir
+	a.notesMu.RUnlock()
+	if ix != nil && sameDir(ix.Dir, dir) {
+		// The folder named is the one already held: reading it again would
+		// replace a fresh answer with an older one.
+		return
+	}
+	if loadingDir != "" && sameDir(loadingDir, dir) {
+		// The folder named is already being read.
 		return
 	}
 	// The tutorials ship inside the app and are not written here: a folder
@@ -84,16 +92,20 @@ func (a *App) notesFolderChosen() string {
 	if a.opts.NotesDir != "" {
 		return a.opts.NotesDir
 	}
-	if a.store == nil {
-		return ""
+	if a.store != nil {
+		if data := a.store.Data(); data.NotesDir != "" {
+			return a.notesDirSetting(data)
+		}
 	}
-	if data := a.store.Data(); data.NotesDir != "" {
-		return a.notesDirSetting(data)
+	// A folder already loaded, as when tests or a restored index hold the
+	// notes without a settings file behind them.
+	a.notesMu.RLock()
+	dir := ""
+	if a.notes != nil {
+		dir = a.notes.Dir
 	}
-	// A folder the last answer chose, before it was applied to the window:
-	// a second press during the same exchange reads the same folder rather
-	// than asking for one again.
-	return a.opts.NotesDir
+	a.notesMu.RUnlock()
+	return dir
 }
 
 // askForNotesFolder asks where notes should live, before anything reads a
@@ -141,9 +153,13 @@ func (a *App) askForNotesFolderThen(then func()) {
 			}
 			if len(paths) == 0 || paths[0] == "" {
 				// Cancelled: the notes stay unread, and the next attempt
-				// asks again rather than reading a folder nobody chose. The
-				// action that asked waits for a folder instead of running
-				// against none.
+				// asks again rather than reading a folder nobody chose. An
+				// action that asked for a folder says so rather than
+				// leaving the press silent; a search palette shows its own
+				// prompt for choosing one.
+				if then != nil {
+					a.toast(l10n.T("notes.noFolderSet"))
+				}
 				return
 			}
 			// setNotesDir reads the folder, off the frame, and the action
@@ -167,6 +183,9 @@ func (a *App) askForNotesFolderThen(then func()) {
 func (a *App) readNotesAsync(dir string, then func(ix *notes.Index)) {
 	a.noteReads++
 	gen := a.noteReads
+	a.notesMu.Lock()
+	a.noteReadDir = dir
+	a.notesMu.Unlock()
 	parent := a.lifetime
 	if parent == nil {
 		// No window opened the app, as in a test: the read ends with
@@ -185,6 +204,13 @@ func (a *App) readNotesAsync(dir string, then func(ix *notes.Index)) {
 		if ctx.Err() != nil {
 			// Stopped before it began, by the read that replaced it: no
 			// answer is coming, and the one counting on it waits no more.
+			a.reload(func() {
+				if gen == a.noteReads {
+					a.notesMu.Lock()
+					a.noteReadDir = ""
+					a.notesMu.Unlock()
+				}
+			})
 			a.endNoteRead()
 			return
 		}
@@ -193,6 +219,11 @@ func (a *App) readNotesAsync(dir string, then func(ix *notes.Index)) {
 			// Stopped, by the read that replaced it or by the window
 			// closing: what it gathered is thrown away, and the read that
 			// stopped it counts for itself.
+			a.reload(func() {
+				if gen == a.noteReads {
+					a.noteReadDir = ""
+				}
+			})
 			a.endNoteRead()
 			return
 		}
@@ -207,6 +238,9 @@ func (a *App) readNotesAsync(dir string, then func(ix *notes.Index)) {
 				return
 			}
 			a.notePaths = make(map[string]notes.Note, ix.Len())
+			a.notesMu.Lock()
+			a.noteReadDir = ""
+			a.notesMu.Unlock()
 			if then != nil {
 				then(ix)
 			}
@@ -243,10 +277,7 @@ func (a *App) runPendingReads() {
 // reindex reads the notes directory again, as after adding a file outside
 // the app.
 func (a *App) reindex() {
-	dir := ""
-	if a.notes != nil {
-		dir = a.notes.Dir
-	}
+	dir := a.notesDir()
 	a.readNotesAsync(dir, func(ix *notes.Index) {
 		a.afterIndex(ix)
 		a.toast(l10n.Tf("notes.reindexed", map[string]any{"folder": dir}))
@@ -260,7 +291,7 @@ func (a *App) refreshNotes() {
 	if a.notes == nil {
 		return
 	}
-	a.readNotesAsync(a.notes.Dir, a.afterIndex)
+	a.readNotesAsync(a.notesDir(), a.afterIndex)
 }
 
 // afterIndex takes a freshly read index: the tutorials are searched beside
@@ -364,11 +395,26 @@ func (a *App) deleteNote(req notes.DeleteRequest) {
 // notesDir returns the directory the notes live in.
 func (a *App) notesDir() string {
 	a.notesMu.RLock()
-	defer a.notesMu.RUnlock()
+	dir := ""
 	if a.notes != nil {
-		return a.notes.Dir
+		dir = a.notes.Dir
 	}
-	return a.opts.NotesDir
+	a.notesMu.RUnlock()
+	if dir != "" {
+		return dir
+	}
+	return a.notesFolderChosen()
+}
+
+// notesLoadedFor reports whether the index for dir is loaded. Guides alone
+// form an index with an empty directory, which is not a user notes folder.
+func (a *App) notesLoadedFor(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	a.notesMu.RLock()
+	defer a.notesMu.RUnlock()
+	return a.notes != nil && sameDir(a.notes.Dir, dir)
 }
 
 // newNote opens a note whose source is edited in the notebook. Saving it
@@ -379,14 +425,22 @@ func (a *App) notesDir() string {
 // happens once the answer is a folder — not before, which would open an
 // empty notebook and fail on a note with no folder to put it in.
 func (a *App) newNote() {
-	// A notebook already open names the folder, even before the window has
-	// read the settings: there is one to write into.
-	if a.notebookTab() == nil && a.notesFolderChosen() == "" {
+	// A notebook may already exist from the built-in tutorials; that does
+	// not mean the person has chosen a folder for their own notes.
+	dir := a.notesFolderChosen()
+	if dir == "" {
 		a.askForNotesFolderThen(a.newNote)
 		return
 	}
-	if a.notes == nil {
+	// The folder may be configured from the previous run while its index
+	// is still being read. Wait for that read before the notebook asks for
+	// a notes root, rather than failing with "no notes folder".
+	if !a.notesLoadedFor(dir) {
 		a.loadNotes()
+		if !a.notesLoadedFor(dir) {
+			a.afterRead(a.newNote)
+			return
+		}
 	}
 	nb := a.notebookTab()
 	if nb == nil {
@@ -421,12 +475,14 @@ func (a *App) notesActive() bool {
 // openNotesSearch opens the palette that searches the notes, over the
 // command palette.
 func (a *App) openNotesSearch() {
-	if a.notes == nil {
+	dir := a.notesFolderChosen()
+	if dir == "" || !a.notesLoadedFor(dir) {
 		a.loadNotes()
 	}
 	a.noteSearch.Open = true
 	a.noteSearch.Query = ""
 	a.noteSearch.selected = 0
+	a.noteSearch.selectedAt = 0
 	a.noteSearch.scroll.X, a.noteSearch.scroll.Y = 0, 0
 	a.lastNoteQuery = ""
 	a.refreshNoteItems("")
@@ -451,6 +507,10 @@ func (a *App) refreshNoteItems(query string) {
 		if detail == "" {
 			detail = m.Snippet()
 		}
+		detail = plainNoteText(detail)
+		if strings.HasPrefix(m.Path, "guide:") {
+			detail = l10n.T("notes.guideBadge") + " · " + detail
+		}
 		items = append(items, command.Item{
 			ID:    id,
 			Title: m.Title,
@@ -462,6 +522,7 @@ func (a *App) refreshNoteItems(query string) {
 	}
 	a.noteItems = items
 	a.noteSearch.selected = 0
+	a.noteSearch.selectedAt = 0
 	a.noteSearch.scroll.Y = 0
 }
 
@@ -479,11 +540,31 @@ func (a *App) notesSearchView(c *ui.Context) {
 	const rowHeight, viewHeight = float32(48), float32(320)
 	count := len(a.noteItems)
 
+	dir := a.notesFolderChosen()
+	hasFolder := dir != ""
+	loaded := hasFolder && a.notesLoadedFor(dir)
 	chosen := -1
 	components.TopPanel(c, &a.noteSearch.Open, 560, func(panel ui.Element) {
 		panel.Padding(12).Label(label)
+		if !hasFolder {
+			ui.Column(c.Key("notes-no-folder")).FillWidth().Gap(8).Padding(4).Children(func() {
+				ui.Text(c, l10n.T("notes.noFolderTitle")).FontWeight(600)
+				ui.Text(c, l10n.T("notes.noFolderBody")).FontSize(uitheme.TextSmall).TextColor(t.TextMuted)
+				if ui.PrimaryButton(c.Key("notes-choose-folder"), l10n.T("notes.chooseFolder")).Clicked() {
+					a.chooseNotesFolder()
+				}
+			})
+			return
+		}
+		if !loaded {
+			ui.Column(c.Key("notes-loading")).FillWidth().Gap(8).Padding(4, 8).Children(func() {
+				ui.Text(c, l10n.T("notes.loading")).TextColor(t.TextMuted)
+			})
+			return
+		}
 		field := ui.TextInput(c, &a.noteSearch.Query).Label(label).Placeholder(placeholder).
-			Radius(uitheme.RadiusSmall).Role(ui.RoleComboBox).AutoComplete(ui.AutoCompleteList).HasPopup(ui.PopupListBox).Expanded(true)
+			Radius(uitheme.RadiusSmall).Role(ui.RoleComboBox).AutoComplete(ui.AutoCompleteList).
+			HasPopup(ui.PopupListBox).Expanded(true).AutoFocus()
 		switch {
 		case field.Shortcut(0, ui.KeyDown):
 			if a.noteSearch.selected < count-1 {
@@ -504,7 +585,10 @@ func (a *App) notesSearchView(c *ui.Context) {
 		// The list is as tall as its notes, up to the palette's maximum:
 		// two notes should not leave a page of blank surface under them.
 		listHeight := min(float32(count)*rowHeight, viewHeight)
-		if count > 0 {
+		// Only a move of the keyboard choice pulls the list to it; the
+		// wheel's position is the reader's and must stay where it was.
+		if a.noteSearch.selected != a.noteSearch.selectedAt && count > 0 {
+			a.noteSearch.selectedAt = a.noteSearch.selected
 			top := float32(a.noteSearch.selected) * rowHeight
 			if a.noteSearch.scroll.Y > top {
 				a.noteSearch.scroll.Y = top
@@ -554,6 +638,8 @@ func (a *App) notesSearchView(c *ui.Context) {
 		if field.Submitted() && count > 0 {
 			chosen = a.noteSearch.selected
 		}
+		ui.Text(c, l10n.T("notes.search.syntaxHint")).FontSize(uitheme.TextCaption).
+			TextColor(t.TextMuted).Padding(4, 4, 0, 4)
 	})
 	if chosen < 0 || chosen >= len(a.noteItems) {
 		return
@@ -564,6 +650,21 @@ func (a *App) notesSearchView(c *ui.Context) {
 	}
 	a.noteSearch.Open = false
 	a.showNote(note)
+}
+
+var (
+	markdownLink  = regexp.MustCompile(`\[([^\]]+)\]\([^)]*\)`)
+	markdownEmph  = regexp.MustCompile(`\*\*|__|~~|\x60`)
+	markdownStars = regexp.MustCompile(`(^|[^A-Za-z0-9])\*([^*]+)\*`)
+)
+
+// plainNoteText turns a note's Markdown excerpt into prose for the search
+// palette, where raw `**`, backticks and link targets are noise.
+func plainNoteText(s string) string {
+	s = markdownLink.ReplaceAllString(s, `$1`)
+	s = markdownEmph.ReplaceAllString(s, "")
+	s = markdownStars.ReplaceAllString(s, `$1$2`)
+	return strings.TrimSpace(s)
 }
 
 // showNote appends note to the notebook, opening the notebook when it is not
@@ -604,6 +705,7 @@ func (a *App) prepareNotebook(nb *notes.Notebook) {
 	nb.SetAfter(a.reload)
 	nb.SetDelete(a.deleteNote)
 	nb.SetSaved(a.refreshNotes)
+	nb.SetLinkError(a.toastError)
 	// A note draws a fenced diagram only once its reader allowed it: the
 	// question is the note's, and the answer holds for its tab. A card read
 	// from the notes folder is the person's own note, and asks nothing.
@@ -670,10 +772,16 @@ func (a *App) toggleShownNote() {
 	if nb == nil || a.ws.Current() != workspace.Tab(nb) {
 		return
 	}
-	if editors := nb.Editors(); len(editors) > 0 {
-		editors[0].Toggle()
-		a.draw()
+	nb.ToggleTop()
+	a.draw()
+}
+
+// sameDir reports whether two folder names name the same directory.
+func sameDir(a, b string) bool {
+	if a == "" || b == "" {
+		return false
 	}
+	return filepath.Clean(a) == filepath.Clean(b)
 }
 
 // openNotesFolder shows the notes directory in the file manager.

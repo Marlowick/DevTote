@@ -3,7 +3,7 @@ package tool
 import "testing"
 
 func TestCategoryRankKeepsPaletteOrder(t *testing.T) {
-	order := []Category{CategoryTools, CategoryEditor, CategoryCompare, CategoryNotes, CategoryApplication}
+	order := []Category{CategoryEditor, CategoryTools, CategoryCompare, CategoryNotes, CategoryApplication}
 	for i := 1; i < len(order); i++ {
 		if order[i-1].Rank() >= order[i].Rank() {
 			t.Fatalf("%s rank %d is not before %s rank %d",

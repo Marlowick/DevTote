@@ -232,6 +232,9 @@ func (a *App) saveThenClose(tab workspace.Tab, saver workspace.Saver, rest []wor
 		a.closeCanceled()
 		return
 	}
+	if e, ok := saver.(*editorTool.Tab); ok {
+		a.dropDraftOf(e)
+	}
 	if a.closeOne(tab) {
 		a.closeNext(rest, windowClose)
 	} else {
@@ -262,11 +265,13 @@ func (a *App) saveAsThenClose(tab *editorTool.Tab, rest []workspace.Tab, windowC
 				a.closeNext(rest, windowClose)
 				return
 			}
+			previousPath := tab.Location()
 			if err := tab.SaveAs(path); err != nil {
 				a.toastError(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
 				a.closeCanceled()
 				return
 			}
+			a.dropDraftOf(tab, previousPath)
 			if a.closeOne(tab) {
 				a.closeNext(rest, windowClose)
 			} else {

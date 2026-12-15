@@ -5,6 +5,37 @@ combines text and JSON editing, diffs, notes, conversion, jq, curl, diagrams,
 and QR codes in one native window. It uses [mygo](https://github.com/egoist/mygo)
 and a shared GitHub-style light/dark theme—no webview and no frontend build.
 
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/editor.png" alt="DevTote Markdown editor with source and live preview side by side">
+      <br><sub>Markdown source and live preview</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/tools.png" alt="DevTote JSON editor with the regex panel showing aggregated matches">
+      <br><sub>Regex panel beside a JSON document</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/palette.png" alt="DevTote command palette searching for JSON commands">
+      <br><sub>Command palette</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/notes.png" alt="DevTote notes notebook showing the built-in Notebook guide tutorial">
+      <br><sub>Notes notebook and built-in tutorials</sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="docs/screenshots/settings.png" alt="DevTote settings page with appearance, notes, JQ and regex presets, optional programs and settings file" width="720">
+      <br><sub>Settings: appearance, notes, JQ and regex presets, optional programs and settings file</sub>
+    </td>
+  </tr>
+</table>
+
 ## Features
 
 - **Editors:** Plain, JSON, Markdown, and line-oriented Calc modes.
@@ -17,9 +48,9 @@ and a shared GitHub-style light/dark theme—no webview and no frontend build.
 - **Notes:** Markdown notes with tags, backlinks, pasted-image attachments,
   notebook navigation, tag/title/text search with regular expressions, and
   confirmed deletion. Mermaid and PlantUML fences render as they scroll into
-  view. Your own notes, read from your notes folder, draw straight away; a
-  Markdown file from anywhere else is drawn only once you allow that note,
-  and the question comes again when its text changes. The tutorials are compiled into the app and opened from **Help**, in
+  view. Your own notes, read from your notes folder, render straight away; a
+  Markdown file from anywhere else renders only after you allow it for that
+  document, and the question comes again when its text changes. The tutorials are compiled into the app and opened from **Help**, in
   the interface language, without writing anything into your notes folder;
   the folder for your own notes is asked for the first time notes are used.
 - **Tool discovery:** a native **Tools** menu shows the current editor's panels;
@@ -87,7 +118,7 @@ command line tools for `hdiutil` and `codesign`):
 ```sh
 GOWORK=off go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build
 # dist/darwin-arm64/DevTote.app
-# dist/darwin-arm64/devtote-0.2.1-arm64.dmg
+# dist/darwin-arm64/devtote-0.2.2-arm64.dmg
 ```
 
 `mygo.json` names the bundle identifier, version, icon, output directory, and
@@ -161,13 +192,15 @@ executable. Helpers must be on `PATH`, or their absolute paths can be set in
 }
 ```
 
-DevTote stores `settings.json` in its platform user-data directory. **Help →
-Open settings.json** reveals it and **Help → Reload settings** applies
-changes. If the file cannot be read, a persistent notification names the error
-and these recovery steps. Set `notesDir` to choose where notes are read and created; existing
-files are not moved automatically. **Help → DevTote user guide** opens the
-embedded tutorial offline. Recent files, jq history, and regex history each
-retain at most ten
+DevTote stores `settings.json` in its platform user-data directory. Open
+**Settings** (**Cmd/Ctrl+,**); its **Settings file** section reveals
+`settings.json` and reloads it after edits. If the file cannot be read, a
+persistent notification names the error and these recovery steps. Paths for
+optional helper programs can also be chosen directly in **Settings → Optional
+programs**. Set `notesDir` to choose where notes are read and created; existing
+files are not moved automatically.
+**Help → DevTote user guide** opens the embedded tutorial offline. Recent
+files, jq history, and regex history each retain at most ten
 entries, separately, across restarts. User recipes are displayed verbatim.
 The regex panel takes `i`, `m`, `s`, and `U` flags, aggregates equal matches
 with their counts, and sorts them by text or count in either direction. Its
@@ -214,12 +247,14 @@ CJK fallback.
 
 The menu bar follows the platform's conventions: the application menu (About,
 Settings), **File**, **Edit**, **View**, **Tools**, **Notes**, **Window**, and **Help**.
-The application menu’s **Open settings** (**Cmd/Ctrl+,**) opens a settings tab that shows
-the appearance, the interface font, the notes folder, the optional programs and
-the settings file in one place; each change is written to `settings.json` as it
-is made. The File menu creates text, JSON, Markdown, and Calc tabs directly. **Cmd/Ctrl+N**
-always creates a plain text file; **Ctrl+Option+Cmd+N** opens the top command
-menu to choose Plain, JSON, Markdown, or Calc. File and tab commands live in
+The application menu’s **Settings…** (**Cmd/Ctrl+,**) opens a settings tab that
+shows the appearance, the interface font, the notes folder, the JQ and regex
+presets, the optional programs and the settings file in one place; each
+change is written to `settings.json` as it is made. Help holds the user guide, tutorials, and
+keyboard shortcuts, not preferences. The File menu creates text, JSON, Markdown, and Calc tabs directly. **Cmd/Ctrl+N**
+always creates a plain text file; **Ctrl+Option+Cmd+N** on macOS
+(**Ctrl+Alt+N** elsewhere) opens the top command menu to choose Plain, JSON,
+Markdown, or Calc. File and tab commands live in
 their menus and shortcuts rather than the palette.
 
 The palette groups its remaining commands into **Tools, Editor, Compare,
@@ -241,7 +276,7 @@ Common shortcuts:
 | --- | --- |
 | `Cmd/Ctrl+K` | Command palette |
 | `Cmd/Ctrl+N` | New plain text file |
-| `Ctrl+Option+Cmd+N` | New file from an editor mode |
+| `Ctrl+Option+Cmd+N` / `Ctrl+Alt+N` | New file from an editor mode |
 | `Cmd/Ctrl+T` | New tab |
 | `Cmd/Ctrl+O` | Open file |
 | `Cmd/Ctrl+S` / `Cmd/Ctrl+Shift+S` | Save / Save As |
@@ -258,8 +293,8 @@ sends or opens something externally, such as curl Send, a confirmed notes
 link, or a document renderer with its own behavior.
 
 **DevTote is not a sandbox.** A Markdown diagram block runs its local renderer
-when it scrolls into view; opening an untrusted note can therefore start
-`mmdc` or `plantuml` with the note's source. Editor files, Diff file inputs,
+when it scrolls into view; allowing an untrusted document can therefore start
+`mmdc` or `plantuml` with the document's source. Editor files, Diff file inputs,
 and piped CLI input are limited to 32 MiB. Helpers
 have deadlines, output/image limits, and tab-scoped cancellation;
 Darwin/Linux helpers use process groups. PlantUML document

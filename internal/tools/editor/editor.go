@@ -287,6 +287,9 @@ func New(m Mode, o Opener) workspace.Factory {
 		}
 		t.diagrams = diagramblock.New(lifetime, t.dispatch)
 		t.state.ContextMenu = t.toolContextMenu
+		// Code blocks wrap instead of scrolling sideways, so every line of a
+		// rendered Markdown document stays readable in the preview.
+		t.md.WrapCode = true
 		// A note's fenced diagrams are drawn rather than shown as code,
 		// with the program each language names.
 		t.md.Code = map[string]func(c *ui.Context, b *markdown.CodeBlockView){
@@ -303,10 +306,14 @@ type Opener interface {
 	Tabs() []workspace.Tab
 }
 
-// nameFor returns the name of a new tab of mode m: the mode's title, then
-// "2", "3"… for the tabs of that mode already open.
+// nameFor returns the name of a new tab of mode m: Untitled, with the mode
+// for a mode that adds syntax, then "2", "3"… for the tabs of that mode
+// already open. Saved documents take their file's name instead.
 func nameFor(m Mode, o Opener) string {
-	d, _ := DescriptorFor(m)
+	base := l10n.T("workspace.untitled")
+	if m != Plain {
+		base += " " + m.String()
+	}
 	n := 0
 	for _, tab := range o.Tabs() {
 		if t, ok := tab.(*Tab); ok && t.mode == m {
@@ -314,9 +321,9 @@ func nameFor(m Mode, o Opener) string {
 		}
 	}
 	if n == 0 {
-		return d.Title
+		return base
 	}
-	return d.Title + " " + itoa(n+1)
+	return base + " " + itoa(n+1)
 }
 
 // itoa is strconv.Itoa, kept here so that the package reads one dependency

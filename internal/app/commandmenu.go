@@ -127,18 +127,10 @@ func rankedCommands(items []command.Item, query string) []command.Item {
 func commandScore(item command.Item, terms []string) (int, bool) {
 	title := strings.ToLower(item.Title)
 	keywords := strings.ToLower(item.Keywords)
-	all := title + " " + keywords
+	titleWords := strings.Fields(title)
+	keywordWords := strings.Fields(keywords)
 	score := 0
 	for _, term := range terms {
-		// A query typed in letters finds a command named in hanzi: "biji"
-		// reads 笔记, and "bj" reads it by its initials.
-		if !strings.Contains(all, term) && !pinyinHit(all, term) {
-			if !subsequence(all, term) && !subsequence(pinyin.Initials(all), term) {
-				return 0, false
-			}
-			score += 10
-			continue
-		}
 		switch {
 		case title == term:
 			score += 1000
@@ -148,21 +140,46 @@ func commandScore(item command.Item, terms []string) (int, bool) {
 			score += 300
 		case strings.Contains(title, term):
 			score += 200
-		default:
+		case strings.Contains(keywords, term):
 			score += 80
+		case phrasePinyinHit(append(append([]string(nil), titleWords...), keywordWords...), term):
+			// A query typed in letters finds a command named in hanzi:
+			// "biji" reads 笔记, and "bj" reads it by its initials. Matching
+			// stays inside one word, so the readings of unrelated words
+			// cannot spell an accidental match.
+			score += 70
+		case tokenSubsequence(titleWords, term) || tokenSubsequence(keywordWords, term):
+			score += 10
+		default:
+			return 0, false
 		}
 	}
 	return score, true
 }
 
-// pinyinHit reports whether a term typed in letters is part of text's reading:
-// the spellings of the hanzi in it, or their initials.
-func pinyinHit(text, term string) bool {
+// phrasePinyinHit reports whether term is part of one word's reading or
+// initials, rather than a subsequence spread over several words.
+func phrasePinyinHit(words []string, term string) bool {
 	if term == "" {
 		return false
 	}
-	return strings.Contains(pinyin.Readings(text), term) ||
-		strings.Contains(pinyin.Initials(text), term)
+	for _, word := range words {
+		if strings.Contains(pinyin.Readings(word), term) ||
+			strings.Contains(pinyin.Initials(word), term) {
+			return true
+		}
+	}
+	return false
+}
+
+// tokenSubsequence reports whether term is a subsequence of one word.
+func tokenSubsequence(words []string, term string) bool {
+	for _, word := range words {
+		if subsequence(word, term) {
+			return true
+		}
+	}
+	return false
 }
 
 // subsequence reports whether every rune of term occurs in text in order.
@@ -230,6 +247,10 @@ func (a *App) commandMenuBody(c *ui.Context, panel ui.Element, menu *commandMenu
 	}
 	var field ui.Element
 	query.Children(func() {
+		// The field wears the same search mark as the title-bar entry it
+		// replaces, so opening the palette reads as continuing in the same
+		// control rather than arriving at a new kind of field.
+		ui.Icon(c, searchIcon).Size(14, 14).Shrink(0).TextColor(t.TextMuted)
 		// The chip is before the field; building it before the input keeps
 		// the text at the end of the chip even when the scope clears.
 		if menu.Scope == commandScopeNotes {
@@ -268,6 +289,10 @@ func (a *App) commandMenuBody(c *ui.Context, panel ui.Element, menu *commandMenu
 	})
 	if panel.OverlayShortcut(ui.Cmd, ui.KeyK) {
 		menu.Open = false
+	}
+	if menu.Scope == commandScopeNotes {
+		ui.Text(c, l10n.T("notes.commandScopeHint")).FontSize(theme.TextCaption).
+			TextColor(t.TextMuted).Padding(0, 4)
 	}
 
 	listHeight := min(float32(len(matches))*commandRowHeight, commandListHeight)
@@ -367,9 +392,13 @@ func (a *App) commandMenuBody(c *ui.Context, panel ui.Element, menu *commandMenu
 		selected := i == menu.selected
 		rows[i].row.Checked(selected).AccessSelected(selected)
 		if selected {
-			rows[i].row.Background(t.Accent).TextColor(t.AccentText)
+			// The chosen row uses the theme's accent-subtle selection, the
+			// same role as the notes chooser and selected side rows, rather
+			// than a solid accent block that reads as a primary button.
+			rows[i].row.Background(theme.SecondaryContainer(t)).
+				TextColor(theme.OnSecondaryContainer(t))
 			if rows[i].detail != (ui.Element{}) {
-				rows[i].detail.TextColor(t.AccentText)
+				rows[i].detail.TextColor(theme.OnSecondaryContainer(t))
 			}
 			field.ActiveDescendant(rows[i].row)
 		}

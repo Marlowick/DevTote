@@ -3,6 +3,7 @@ package notes
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -43,6 +44,9 @@ type Notebook struct {
 	// onSaved runs after a card writes its note, so that the app reads the
 	// notes again and the backlinks follow what was written.
 	onSaved func()
+	// onLinkError reports a note-link failure to the shell, which shows it
+	// where the reader will see it even when the card header is offscreen.
+	onLinkError func(string)
 	// cardTrust wires a card's diagram question to the app.
 	cardTrust func(e *Editor)
 	// indexFn finds the notes of the folder, for the links between them;
@@ -131,6 +135,11 @@ func (n *Notebook) SetCardTrust(set func(e *Editor)) { n.cardTrust = set }
 
 // SetSaved gives the notebook what to run after a card writes its note.
 func (n *Notebook) SetSaved(fn func()) { n.onSaved = fn }
+
+// SetLinkError gives the notebook the way to report a failed note link, so
+// the shell can show the reason even when the card is scrolled past its
+// header.
+func (n *Notebook) SetLinkError(fn func(string)) { n.onLinkError = fn }
 
 // saved tells the app that a note was written.
 func (n *Notebook) saved() {
@@ -328,37 +337,83 @@ func newCardEditor(n *Notebook, note Note) *Editor {
 
 // followNote shows the note a link named, appending it to the notebook when
 // it is not there, and brings that card to the top so the link's target is
-// read from its start.
-func (n *Notebook) followNote(file, anchor string) {
+// read from its start. A failure returns the reason and is reported to the
+// shell, so the click is never silently ignored.
+func (n *Notebook) followNote(file, anchor string) error {
+	err := n.openNoteLink(file, anchor)
+	if err != nil && n.onLinkError != nil {
+		n.onLinkError(err.Error())
+	}
+	return err
+}
+
+// openNoteLink resolves and opens the target of a note: link.
+func (n *Notebook) openNoteLink(file, anchor string) error {
+	display := file
+	if unescaped, err := url.PathUnescape(file); err == nil {
+		display = unescaped
+	}
+	display = filepath.ToSlash(display)
 	if n.indexFn == nil {
-		return
+		return errors.New(l10n.T("notes.linkUnavailable"))
 	}
 	ix := n.indexFn()
 	if ix == nil {
-		return
+		return errors.New(l10n.T("notes.linkUnavailable"))
 	}
 	path, heading := ResolveNote(ix.Dir, "", file)
 	if anchor != "" {
 		heading = anchor
 	}
 	if path == "" {
-		return
+		return errors.New(l10n.Tf("notes.linkInvalid", map[string]any{"target": display}))
 	}
-	note, ok := ix.Find(path)
-	if !ok {
-		// A note added since the index was read, as an outside editor
-		// just saved it: look for it on disk once.
-		var err error
-		note, err = readNote(path)
-		if err != nil {
-			return
+	var note Note
+	found := false
+	if ix.Dir != "" {
+		if got, ok := ix.Find(path); ok {
+			note, found = got, true
+		} else {
+			// A note added since the index was read, as an outside editor
+			// just saved it: look for it on disk once.
+			got, err := readNote(path)
+			if err == nil {
+				note, found = got, true
+			} else if !os.IsNotExist(err) {
+				return errors.New(l10n.Tf("notes.linkReadFailed", map[string]any{
+					"target": display, "error": err.Error(),
+				}))
+			}
 		}
+	}
+	if !found {
+		// Built-in guides live in the notebook under guide:<name>, not on
+		// disk; a link from one guide to another resolves to that card.
+		if guidePath, _ := ResolveNote("", "", file); guidePath != "" {
+			guideKey := "guide:" + filepath.ToSlash(guidePath)
+			if got, ok := ix.Find(guideKey); ok {
+				note, found = got, true
+			} else if i := n.index(guideKey); i >= 0 {
+				if editors := n.Editors(); i < len(editors) {
+					editors[i].Show(heading)
+				}
+				n.reveal(i)
+				return nil
+			}
+		}
+	}
+	if !found {
+		if ix.Dir == "" {
+			return errors.New(l10n.T("notes.linkNoFolder"))
+		}
+		return errors.New(l10n.Tf("notes.linkMissing", map[string]any{"target": display}))
 	}
 	i, _ := n.Append(note)
 	if editors := n.Editors(); i >= 0 && i < len(editors) {
 		editors[i].Show(heading)
 	}
 	n.reveal(i)
+	return nil
 }
 
 // closeCard takes an editor's card out of the notebook. It writes the note
@@ -469,6 +524,16 @@ func (n *Notebook) FinishNewNotes() {
 	n.request()
 }
 
+// ToggleTop switches the note the reader is in between rendered and its
+// source, rather than a fixed card of the list.
+func (n *Notebook) ToggleTop() {
+	i := n.Top()
+	editors := n.Editors()
+	if i >= 0 && i < len(editors) {
+		editors[i].Toggle()
+	}
+}
+
 // DeleteTop asks the app to delete the note the reader is in, when the
 // notebook holds one.
 func (n *Notebook) DeleteTop() {
@@ -563,12 +628,14 @@ func (n *Notebook) View(c *ui.Context) {
 	// by side, with no list and no headings beside them, which are room the
 	// note reads better with.
 	if focused := n.editing(); focused != nil {
-		ui.Row(c.Key("notebook-root")).Fill().AlignItems(ui.Stretch).Children(func() {
+		ui.Row(c.Key("notebook-root")).Grow(1).FillWidth().MinHeight(0).
+			AlignItems(ui.Stretch).Children(func() {
 			focused.viewFocused(c)
 		})
 		return
 	}
-	ui.Row(c.Key("notebook-root")).Fill().AlignItems(ui.Stretch).Children(func() {
+	ui.Row(c.Key("notebook-root")).Grow(1).FillWidth().MinHeight(0).
+		AlignItems(ui.Stretch).Children(func() {
 		n.sideBar(c, editors)
 		n.scrollView(c, t, editors, revealAt)
 	})
@@ -1056,7 +1123,11 @@ func (n *Notebook) metaView(c *ui.Context, e *Editor) {
 					text.TextColor(doc.Text)
 				}
 				if link.Clicked() && rel != "" {
-					n.followNote(rel, "")
+					if err := n.followNote(rel, ""); err != nil {
+						e.setLinkError(err)
+					} else {
+						e.clearLinkError()
+					}
 				}
 			}
 		})

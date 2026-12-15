@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"github.com/Marlowick/DevTote/internal/l10n"
+	"github.com/Marlowick/DevTote/internal/tool"
 	editorTool "github.com/Marlowick/DevTote/internal/tools/editor"
 	"github.com/Marlowick/DevTote/internal/workspace"
 )
@@ -62,6 +63,9 @@ func (a *App) openPath(path string) {
 		a.draw()
 		return
 	}
+	// Wire the tab as one opened through App.open: trust, notes folder,
+	// tool histories and the callbacks that redraw the window.
+	a.attachFileTab(e)
 	// A file loaded is a file saved: it starts clean, as an editor's does,
 	// and any draft it had is what was just saved.
 	e.Buffer().MarkSaved()
@@ -74,6 +78,17 @@ func (a *App) openPath(path string) {
 	}
 	a.defaultTool = string(e.Mode())
 	a.draw()
+}
+
+// attachFileTab gives a tab made for a file the app's lifecycle hooks.
+func (a *App) attachFileTab(e *editorTool.Tab) {
+	if a.tools != nil {
+		if d, ok := a.tools.Get(editorToolName); ok {
+			a.attach(e, d)
+			return
+		}
+	}
+	a.attach(e, tool.Descriptor{Name: editorToolName})
 }
 
 // saveTab saves the tab shown, asking where to put it when it has no file
@@ -116,7 +131,7 @@ func (a *App) saveTabAs() {
 	win := a.win
 	name := e.FileName()
 	go func() {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+		path, err := a.saveDialogPath(mygo.SaveDialogOptions{
 			Parent:      win,
 			Title:       l10n.T("file.saveAsTitle"),
 			DefaultPath: name,
@@ -130,6 +145,7 @@ func (a *App) saveTabAs() {
 			return // cancelled
 		}
 		a.reload(func() {
+			previousPath := e.Location()
 			if err := e.SaveAs(path); err != nil {
 				a.toastError(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
 				return
@@ -137,7 +153,7 @@ func (a *App) saveTabAs() {
 			// The draft went with the save, under the name the tab had
 			// before this one: an untitled draft stays at the end of the
 			// tab, not at the end of the file.
-			a.dropDraftOf(e)
+			a.dropDraftOf(e, previousPath)
 			// Saving under a name the mode's extension names changes how
 			// the text reads: Save.as does that, and the tab is clean.
 			a.draw()

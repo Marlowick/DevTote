@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -74,14 +75,25 @@ type State struct {
 	// recipes are the patterns kept at hand, from the app's settings.
 	recipes []Recipe
 
-	// result is the last match, ranExpr what it came from.
+	// result is the last match, ranExpr what it came from, answer the
+	// complete result text exposed to copy/save actions.
 	result  regexmatch.Result
+	answer  string
 	ranExpr string
 	// docAt, exprAt and flagsAt are what result was computed from, so a
 	// frame that changed nothing does not search again.
 	docAt, exprAt string
 	flagsAt       regexmatch.Set
 	haveResult    bool
+
+	// resultActions builds the row that copies or saves the whole answer.
+	resultActions func(*ui.Context, string, string, func() bool)
+	// copiedKey names the control just copied from, for brief feedback.
+	copiedKey string
+	// detailOpen shows the complete text of detailText in a dialog.
+	detailOpen  bool
+	detailText  string
+	detailCount int
 }
 
 // SetRecipes gives the panel the patterns a person keeps at hand, from the
@@ -114,6 +126,12 @@ func (s *State) SetHistory(entries []Entry) {
 // SetOnRun is told each explicit run, which the app keeps.
 func (s *State) SetOnRun(fn func(Entry)) { s.onRun = fn }
 
+// SetResultActions gives the panel the editor's row of result actions:
+// copy the whole result, and save it to a file.
+func (s *State) SetResultActions(fn func(*ui.Context, string, string, func() bool)) {
+	s.resultActions = fn
+}
+
 // remember puts entry at the front of the history, once.
 func (s *State) remember(entry Entry) {
 	entry.Expr = strings.TrimSpace(entry.Expr)
@@ -136,12 +154,13 @@ func (s *State) remember(entry Entry) {
 // Result returns the last match, for tests.
 func (s *State) Result() regexmatch.Result { return s.result }
 
-// Answer returns the results as the panel writes them.
+// Answer returns the complete results as the panel writes them, with no
+// display truncation or escaping.
 func (s *State) Answer() string {
 	if s.result.Err != nil {
 		return ""
 	}
-	return s.answerText()
+	return s.answer
 }
 
 // HelpShown reports whether the syntax guide shows, for tests.
@@ -156,6 +175,12 @@ func (s *State) run(document string, remember bool) {
 	s.ranExpr = strings.TrimSpace(s.Expr)
 	s.docAt, s.exprAt, s.flagsAt = document, s.Expr, s.Flags
 	s.haveResult = s.ranExpr != ""
+	s.copiedKey = ""
+	if s.result.Err != nil {
+		s.answer = ""
+	} else {
+		s.answer = s.answerText()
+	}
 	if remember && s.ranExpr != "" {
 		entry := Entry{Expr: s.ranExpr, Flags: s.Flags}
 		s.remember(entry)
@@ -179,6 +204,7 @@ func (s *State) View(c *ui.Context, document string) {
 		s.viewAnswer(c, theme)
 	})
 	s.viewHelp(c, theme)
+	s.viewDetail(c, theme)
 }
 
 // viewToolbar builds the row above the query: the saved patterns, the
@@ -468,6 +494,9 @@ func (s *State) viewAnswer(c *ui.Context, theme *ui.Theme) {
 		if len(groups) > maxGroupsShown {
 			groups = groups[:maxGroupsShown]
 		}
+		if s.resultActions != nil && s.answer != "" {
+			s.resultActions(c, "regex-actions", s.answer, nil)
+		}
 		ui.Row(c.Key("matches-head")).Shrink(0).FillWidth().Padding(6, 12).Gap(12).
 			AlignItems(ui.Center).Background(uitheme.SurfaceLow(theme)).
 			BorderWidth(0, 0, 1, 0).BorderColor(theme.Border).Children(func() {
@@ -490,6 +519,7 @@ func (s *State) viewAnswer(c *ui.Context, theme *ui.Theme) {
 				s.sortStack(c, theme, "count", regexmatch.CountAsc, regexmatch.CountDesc,
 					s.Sort == regexmatch.CountAsc, s.Sort == regexmatch.CountDesc)
 			})
+			ui.Box(c.Key("actions-head")).Width(actionsWidth)
 		})
 		ui.Scroll(c.Key("matches-scroll")).Grow(1).FillWidth().Clip().Children(func() {
 			for i, g := range groups {
@@ -501,9 +531,31 @@ func (s *State) viewAnswer(c *ui.Context, theme *ui.Theme) {
 						Width(indexWidth).TextAlign(ui.End).TextColor(theme.TextMuted)
 					text := displayText(g.Text)
 					ui.Text(c, text).Font("monospace").FontSize(12).SingleLine().
-						Selectable().TextColor(theme.Text).Tooltip(text).Grow(1).MinWidth(0)
+						TextColor(theme.Text).Tooltip(l10n.T("regex.viewMatchHint")).
+						Grow(1).MinWidth(0)
 					ui.Text(c, fmt.Sprint(g.Count)).Font("monospace").FontSize(12).
 						Width(countWidth).TextAlign(ui.End).TextColor(theme.Text)
+					ui.Row(c.Key("match-actions")).Width(actionsWidth).Gap(4).
+						AlignItems(ui.Center).Justify(ui.End).Children(func() {
+						view := ui.Button(c.Key("view-"+fmt.Sprint(i)), l10n.T("regex.viewMatch")).
+							Height(24).Padding(0, 8).FontSize(11)
+						view.Label(l10n.T("regex.viewMatchHint"))
+						if view.Clicked() {
+							s.openDetail(g)
+						}
+						copyKey := "match-" + fmt.Sprint(i)
+						label := l10n.T("regex.copyMatch")
+						if s.copiedKey == copyKey {
+							label = "✓"
+						}
+						copyButton := ui.Button(c.Key("copy-"+fmt.Sprint(i)), label).
+							Height(24).Padding(0, 8).FontSize(11)
+						copyButton.Label(l10n.T("regex.copyMatchHint"))
+						if copyButton.Clicked() {
+							c.Services().WriteClipboard(g.Text)
+							s.copiedKey = copyKey
+						}
+					})
 				})
 				if row.Hovered() {
 					row.Background(theme.SurfaceHover)
@@ -520,8 +572,9 @@ func (s *State) viewAnswer(c *ui.Context, theme *ui.Theme) {
 
 // The table's first and last columns, in DIPs.
 const (
-	indexWidth = float32(40)
-	countWidth = float32(88)
+	indexWidth   = float32(40)
+	countWidth   = float32(88)
+	actionsWidth = float32(96)
 )
 
 // setSort orders the aggregated matches without searching again; the
@@ -532,6 +585,10 @@ func (s *State) setSort(order regexmatch.Sort) {
 	}
 	s.Sort = order
 	s.result.Groups = regexmatch.SortGroups(s.result.Groups, order)
+	s.copiedKey = ""
+	if s.result.Err == nil {
+		s.answer = s.answerText()
+	}
 }
 
 // sortUpIcon and sortDownIcon are the small chevrons stacked into the one
@@ -582,25 +639,93 @@ func (s *State) sortArrow(c *ui.Context, theme *ui.Theme, key string, icon *ui.S
 // counts them all, and the table says how many are shown.
 const maxGroupsShown = 1000
 
-// answerText writes each distinct match with its count, one per line.
+// answerText writes each distinct match with its count, one per line,
+// using the complete raw match text.
 func (s *State) answerText() string {
 	var b strings.Builder
 	for _, g := range s.result.Groups {
-		fmt.Fprintf(&b, "%6d  %s\n", g.Count, displayText(g.Text))
+		fmt.Fprintf(&b, "%6d  %s\n", g.Count, g.Text)
 	}
 	return b.String()
 }
 
-// displayText keeps a match on one line, its whitespace escaped.
+// maxPreviewRunes bounds only the single-line table preview; the complete
+// text is kept in Group.Text and shown in the detail dialog or copied.
+const maxPreviewRunes = 240
+
+// displayText keeps a match on one line for the table, escaping whitespace
+// and truncating by runes, never by bytes. It is a preview only: copying
+// always uses the original Group.Text.
 func displayText(text string) string {
 	text = strings.ReplaceAll(text, `\`, `\\`)
 	text = strings.ReplaceAll(text, "\r", `\r`)
 	text = strings.ReplaceAll(text, "\n", `\n`)
 	text = strings.ReplaceAll(text, "\t", `\t`)
-	if len(text) > 500 {
-		text = text[:500] + "…"
+	if utf8.RuneCountInString(text) > maxPreviewRunes {
+		runes := []rune(text)
+		text = string(runes[:maxPreviewRunes]) + "…"
 	}
 	return text
+}
+
+// openDetail shows the complete raw match text in a dialog.
+func (s *State) openDetail(g regexmatch.Group) {
+	s.detailOpen = true
+	s.detailText = g.Text
+	s.detailCount = g.Count
+}
+
+// viewDetail builds the dialog that shows a match's complete text, with
+// its original newlines, tabs and backslashes, selectable and copyable.
+func (s *State) viewDetail(c *ui.Context, theme *ui.Theme) {
+	if !s.detailOpen {
+		return
+	}
+	open := s.detailOpen
+	ui.DialogBase(c.Key("regex-detail"), &open, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, .40))
+		_, winH := c.Size()
+		panel.Width(640).MaxWidthPercent(92).MaxHeight(min(winH-80, 700)).
+			Padding(18).Gap(12).Radius(uitheme.RadiusExtraLarge).
+			Background(uitheme.SurfaceHigh(theme)).Border(1, uitheme.CardBorder(theme)).
+			Shadow(0, 8, 24, 0, uitheme.CardShadowLift(theme)).
+			Label(l10n.T("regex.detail.title"))
+		panel.Children(func() {
+			ui.Row(c.Key("detail-head")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, l10n.T("regex.detail.title")).FontSize(uitheme.TextTitle).FontWeight(600).Grow(1)
+				ui.Text(c, l10n.Tf("regex.detail.meta", map[string]any{
+					"count": s.detailCount,
+					"chars": utf8.RuneCountInString(s.detailText),
+					"lines": strings.Count(s.detailText, "\n") + 1,
+				})).FontSize(uitheme.TextSmall).TextColor(theme.TextMuted)
+			})
+			ui.Scroll(c.Key("detail-scroll")).Grow(1).FillWidth().Children(func() {
+				ui.Column(c.Key("detail-body")).FillWidth().Shrink(0).
+					Padding(10, 12).Radius(uitheme.RadiusSmall).
+					Background(theme.Surface).Border(1, theme.Border).Children(func() {
+					ui.Text(c, s.detailText).Font("SF Mono, Menlo, Consolas, monospace").
+						FontSize(12).Wrap().Selectable().TextColor(theme.Text)
+				})
+			})
+			components.DialogActions(c, func() {
+				label := l10n.T("regex.detail.copy")
+				if s.copiedKey == "detail" {
+					label = l10n.T("panel.action.copied")
+				}
+				copyButton := ui.PrimaryButton(c.Key("detail-copy"), label)
+				if copyButton.Clicked() {
+					c.Services().WriteClipboard(s.detailText)
+					s.copiedKey = "detail"
+				}
+				if ui.Button(c.Key("detail-close"), l10n.T("action.close")).Clicked() {
+					s.detailOpen = false
+				}
+			})
+		})
+	})
+	if !open {
+		s.detailOpen = false
+	}
 }
 
 // entryText writes a pattern and its flags for a menu.

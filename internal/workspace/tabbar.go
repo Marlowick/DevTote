@@ -260,7 +260,8 @@ func tabItem(c *ui.Context, tabs ui.TabsParts, w *Workspace, s *BarState, i int,
 	// AccessSelected says to assistive technology that this is the tab shown;
 	// Selected would paint it in the accent colour, which is the filled pill
 	// the bar does not want — the join to the page is the whole point.
-	item.Focusable().Role(ui.RoleTab).Label(tab.Title()).Drag(tab.ID()).AccessSelected(on)
+	item.Focusable().Role(ui.RoleTab).Label(tab.Title()).Drag(tab.ID()).AccessSelected(on).
+		Cursor(ui.CursorPointer)
 	if i == s.over && !item.Dragging() {
 		item.Border(1, t.Accent)
 	}
@@ -343,13 +344,18 @@ func tabItem(c *ui.Context, tabs ui.TabsParts, w *Workspace, s *BarState, i int,
 func closeButton(c *ui.Context, styles BarStyles, tab Tab, i int, in *BarInput, on bool) bool {
 	t := c.Theme()
 	b := ui.Box(c.Key("close")).Size(18, 18).Center().Radius(theme.RadiusSmall).
-		Focusable().Role(ui.RoleButton).Label(l10n.Tf("panel.close", map[string]any{"panel": tab.Title()}))
+		Focusable().Role(ui.RoleButton).Label(l10n.Tf("panel.close", map[string]any{"panel": tab.Title()})).
+		Cursor(ui.CursorPointer)
 	b.TextColor(t.TextMuted)
 	b.Children(func() { ui.Text(c, styles.closeGlyph()).FontSize(theme.TextCaption) })
 	if !on && !b.Hovered() {
 		b.Opacity(0.55)
 	}
-	if b.Hovered() {
+	if b.Pressed() {
+		b.Background(t.SurfacePressed)
+		b.TextColor(t.Text)
+		b.Opacity(1)
+	} else if b.Hovered() {
 		b.Background(t.SurfaceHover)
 		b.TextColor(t.Text)
 		b.Opacity(1)
@@ -368,12 +374,15 @@ func newTabButton(c *ui.Context, styles BarStyles, in *BarInput) {
 	// bar's own height: a title-size "+" in a 28-DIP box sits on the
 	// baseline the font gives it, which is what put it below the middle.
 	b := ui.Box(c.Key("newtab")).Size(28, 28).Center().Radius(theme.RadiusSmall).
-		Focusable().Role(ui.RoleButton).Label(styles.newLabel())
+		Focusable().Role(ui.RoleButton).Label(styles.newLabel()).
+		Cursor(ui.CursorPointer)
 	b.TextColor(t.TextMuted)
 	b.Children(func() {
 		ui.Text(c, "+").FontSize(theme.ControlFontSize).FontWeight(500)
 	})
-	if b.Hovered() {
+	if b.Pressed() {
+		b.Background(t.SurfacePressed).TextColor(t.Text)
+	} else if b.Hovered() {
 		b.Background(t.SurfaceHover).TextColor(t.Text)
 	}
 	if b.Clicked() {

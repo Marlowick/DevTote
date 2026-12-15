@@ -188,3 +188,21 @@ func TestAFailedWriteIsReported(t *testing.T) {
 		t.Errorf("theme = %q, want the change kept in memory", got)
 	}
 }
+
+func TestCommandPathsSetAndClear(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	store := Open(path)
+	if err := store.SetCommand("qr", "/opt/homebrew/bin/qrencode"); err != nil {
+		t.Fatal(err)
+	}
+	reopened := Open(path)
+	if got := reopened.Data().Commands["qr"]; got != "/opt/homebrew/bin/qrencode" {
+		t.Fatalf("commands = %v", reopened.Data().Commands)
+	}
+	if err := reopened.ClearCommand("qr"); err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.Data().Commands; got != nil {
+		t.Fatalf("commands after clear = %v, want nil", got)
+	}
+}

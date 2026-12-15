@@ -23,10 +23,30 @@ func (t *Tab) ResultActions(c *ui.Context, key, text string, replace func() bool
 	if text == "" {
 		return
 	}
+	components.Toolbar(c, key, func() {
+		ui.Box(c).Grow(1)
+		t.resultActionButtons(c, key, text, replace)
+	})
+}
+
+// ResultActionsInline draws the same buttons in the current row, without a
+// toolbar of its own, for a panel whose answer already has a header. The
+// caller places the buttons at the end of that header, after the flexible
+// space that pushes them to the right.
+func (t *Tab) ResultActionsInline(c *ui.Context, key, text string, replace func() bool) {
+	t.resultActionButtons(c, key, text, replace)
+}
+
+// resultActionButtons builds the copy, save and replace controls themselves,
+// in a compact row that a toolbar or a panel header can both hold.
+func (t *Tab) resultActionButtons(c *ui.Context, key, text string, replace func() bool) {
+	if text == "" {
+		return
+	}
 	theme := c.Theme()
 	copied := t.copiedKey == key
-	components.Toolbar(c, key, func() {
-		copyButton := ui.Button(c.Key(key+"-copy"), l10n.T("panel.action.copy")).Height(26)
+	ui.Row(c.Key(key + "-actions")).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
+		copyButton := ui.Button(c.Key(key+"-copy"), l10n.T("panel.action.copy")).Height(24)
 		copyButton.Label(l10n.T("panel.action.copyHint"))
 		if copyButton.Clicked() {
 			c.Services().WriteClipboard(text)
@@ -35,19 +55,18 @@ func (t *Tab) ResultActions(c *ui.Context, key, text string, replace func() bool
 		if copied {
 			ui.Text(c, l10n.T("panel.action.copied")).FontSize(11).TextColor(theme.TextMuted)
 		}
-		save := ui.Button(c.Key(key+"-save"), l10n.T("panel.action.saveAs")).Height(26)
+		save := ui.Button(c.Key(key+"-save"), l10n.T("panel.action.saveAs")).Height(24)
 		save.Label(l10n.T("panel.action.saveAsHint"))
 		if save.Clicked() {
 			t.askSaveResult(text)
 		}
 		if replace != nil {
-			apply := ui.Button(c.Key(key+"-replace"), l10n.T("panel.action.replace")).Height(26)
+			apply := ui.Button(c.Key(key+"-replace"), l10n.T("panel.action.replace")).Height(24)
 			apply.Label(l10n.T("panel.action.replaceHint"))
 			if apply.Clicked() && replace() {
 				t.copiedKey = ""
 			}
 		}
-		ui.Box(c).Grow(1)
 	})
 }
 

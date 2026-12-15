@@ -54,3 +54,37 @@ func TestResultCanBeCopiedAndWrittenBack(t *testing.T) {
 		}
 	}
 }
+
+func TestResultActionsInlineCopiesAndSaves(t *testing.T) {
+	tab := newPanelTab(t, "hello")
+	saved := filepath.Join(t.TempDir(), "inline.txt")
+	tab.SetSaveDialog(func(string, string) (string, error) { return saved, nil })
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.DisableAnimations()
+		ui.Row(c.Key("header")).Shrink(0).FillWidth().Children(func() {
+			ui.Box(c).Grow(1)
+			tab.ResultActionsInline(c, "inline-actions", "full answer", nil)
+		})
+	}, 420, 120)
+	tester.Frame()
+	if err := tester.Click(l10n.T("panel.action.copy")); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if got := tester.Clipboard(); got != "full answer" {
+		t.Fatalf("copied inline answer = %q", got)
+	}
+	if err := tester.Click(l10n.T("panel.action.saveAs")); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if data, err := os.ReadFile(saved); err == nil && string(data) == "full answer" {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+		tester.Frame()
+	}
+	data, err := os.ReadFile(saved)
+	t.Fatalf("saved inline answer = %q, %v", data, err)
+}

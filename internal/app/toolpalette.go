@@ -41,9 +41,34 @@ func (a *App) paletteCommands() []command.Item {
 	items = append(items, a.tabCommandItems(a.ws.Current())...)
 	items = append(items, a.newFileModeItems()...)
 	sort.SliceStable(items, func(i, j int) bool {
-		return a.commandCategories[items[i].ID].Rank() < a.commandCategories[items[j].ID].Rank()
+		ci, cj := a.commandCategories[items[i].ID], a.commandCategories[items[j].ID]
+		if ci.Rank() != cj.Rank() {
+			return ci.Rank() < cj.Rank()
+		}
+		pi, pj := palettePriority(items[i].ID), palettePriority(items[j].ID)
+		if pi != pj {
+			return pi < pj
+		}
+		if items[i].Disabled != items[j].Disabled {
+			return !items[i].Disabled
+		}
+		return false
 	})
 	return items
+}
+
+// palettePriority orders the commands within one category: the current
+// tab's panels and actions come first, so a plain editor opens on useful
+// tools rather than on a disabled command.
+func palettePriority(id string) int {
+	switch {
+	case strings.HasPrefix(id, toolCommandPrefix):
+		return 0
+	case strings.HasPrefix(id, editorActionPrefix):
+		return 1
+	default:
+		return 2
+	}
 }
 
 // newFileModeItems returns one palette command per language mode, so that

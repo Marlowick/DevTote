@@ -300,8 +300,12 @@ selection checks the buffer version first: unchanged replaces in place, a
 still-unique occurrence replaces there and says where, and an ambiguous one is
 refused with the answer left in the panel to copy.
 
-The optional programs are listed in **Help → Optional programs**, which probes
-each and shows the install command when one is missing.
+The JQ and regex presets are edited in **Settings → JQ presets / Regex
+presets**; they are stored in `settings.json` as `jqRecipes` and `regexRecipes`
+and applied to open panels immediately. The optional programs are listed in
+**Settings → Optional programs**, which probes each and shows the install
+command when one is missing. Preferences and program setup live on the
+Settings page; Help holds the guide, tutorials and keyboard shortcuts.
 
 ## Document types
 

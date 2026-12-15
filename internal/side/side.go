@@ -196,11 +196,7 @@ func (s *Side) Row(c *ui.Context, letter string, tabs []string, pick func()) {
 		default:
 			// Typed text: the button that opens the side, which is how the
 			// text is chosen again.
-			label := l10n.T("action.edit")
-			if s.filledTyped() {
-				label = l10n.T("side.editAgain")
-			}
-			edit := ui.Button(c.Key("edit"), label).Height(28).Padding(0, 10).FontSize(12)
+			edit := ui.Button(c.Key("edit"), l10n.T("action.edit")).Height(28).Padding(0, 10).FontSize(12)
 			edit.Label(l10n.Tf("side.editText", map[string]any{"side": s.DisplayLabel()}))
 			if edit.Clicked() {
 				s.open = !s.open

@@ -42,6 +42,15 @@ type State struct {
 	// answer: a request and its response are read together, and one in a
 	// proportional face beside one in a fixed face reads as two things.
 	request result.Code
+	// copiedURL says the full request URL was copied, for feedback.
+	copiedURL bool
+	// resultActions builds the row that copies or saves the response.
+	resultActions func(*ui.Context, string, string, func() bool)
+}
+
+// SetResultActions gives the panel the editor's row of result actions.
+func (s *State) SetResultActions(fn func(*ui.Context, string, string, func() bool)) {
+	s.resultActions = fn
 }
 
 // sent is a request that was made and what came back.
@@ -84,6 +93,7 @@ func (s *State) read(document string) {
 	s.from = document
 	s.err = nil
 	s.req = convert.Request{}
+	s.copiedURL = false
 	if strings.TrimSpace(document) == "" {
 		return
 	}
@@ -95,7 +105,8 @@ func (s *State) read(document string) {
 	s.req = req
 }
 
-// viewRequest builds what the command asks for.
+// viewRequest builds what the command asks for, as one card whose header
+// carries the method, URL and actions, over the request as code.
 func (s *State) viewRequest(ctx context.Context, c *ui.Context, t *ui.Theme, reload func(func())) {
 	if s.err != nil {
 		components.Error(c, t, "curl-error", s.err.Error())
@@ -106,34 +117,6 @@ func (s *State) viewRequest(ctx context.Context, c *ui.Context, t *ui.Theme, rel
 			l10n.T("curl.empty.body"), nil)
 		return
 	}
-	components.Toolbar(c, "request-line", func() {
-		// The method is a label on the request rather than a word of it:
-		// The accent marks it, so that a row of them scanning
-		// down the panel reads the verbs first.
-		ui.Text(c, s.req.Method).FontSize(11).Bold().TextColor(t.Accent)
-		ui.Text(c, s.req.URL).FontSize(11).SingleLine()
-		ui.Box(c).Grow(1)
-		code := ui.Box(c.Key("go")).Padding(3, 10).Radius(uitheme.RadiusSmall).
-			Focusable().Role(ui.RoleButton).Label(l10n.T("curl.showGo"))
-		code.Children(func() {
-			label := "Go"
-			if s.goCode {
-				label = l10n.T("curl.parts")
-			}
-			ui.Text(c, label).FontSize(11).TextColor(t.TextMuted)
-		})
-		if s.goCode {
-			code.Background(uitheme.SurfaceHigh(t))
-		}
-		if code.Clicked() {
-			s.goCode = !s.goCode
-		}
-		run := ui.PrimaryButton(c.Key("send"), l10n.T("curl.send"))
-		run.Label(l10n.T("curl.sendHint")).Disabled(s.running)
-		if run.Clicked() && !s.running {
-			s.sendContext(ctx, reload)
-		}
-	})
 	// The request as code, in an editor that finds: the command's parts, or
 	// the Go that makes it.
 	name := "request.txt"
@@ -141,14 +124,86 @@ func (s *State) viewRequest(ctx context.Context, c *ui.Context, t *ui.Theme, rel
 	if s.goCode {
 		name, text = "request.go", s.req.GoCode()
 	}
-	// The request takes what its lines need, up to a third of the panel:
-	// a command of three headers is not given the room of one of twenty.
+	card := panelCard(c, "request-card", t).Shrink(0)
+	card.Children(func() {
+		panelHeader(c, "request-head", t, func() {
+			// The method is a label on the request rather than a word of
+			// it: a subtle accent pill marks it, so that a row of them
+			// scanning down the panel reads the verbs first.
+			method := ui.Row(c.Key("method")).Shrink(0).Height(22).Padding(0, 7).
+				Radius(uitheme.RadiusSmall).AlignItems(ui.Center).
+				Background(uitheme.SecondaryContainer(t))
+			method.Children(func() {
+				ui.Text(c, s.req.Method).FontSize(11).Bold().TextColor(uitheme.OnSecondaryContainer(t))
+			})
+			ui.Text(c, s.req.URL).FontSize(11).SingleLine().Tooltip(s.req.URL).
+				Selectable().Grow(1).MinWidth(0)
+			copyLabel := l10n.T("curl.copyURL")
+			if s.copiedURL {
+				copyLabel = "✓"
+			}
+			copyURL := ui.Button(c.Key("copy-url"), copyLabel).Height(24)
+			copyURL.Label(l10n.T("curl.copyURLHint")).Tooltip(l10n.T("curl.copyURLHint"))
+			if copyURL.Clicked() {
+				c.Services().WriteClipboard(s.req.URL)
+				s.copiedURL = true
+			}
+			label := "Go"
+			if s.goCode {
+				label = l10n.T("curl.parts")
+			}
+			code := ui.Button(c.Key("go"), label).Height(24)
+			code.Label(l10n.T("curl.showGo")).Tooltip(l10n.T("curl.showGo"))
+			if s.goCode {
+				code.Background(uitheme.SecondaryContainer(t)).
+					TextColor(uitheme.OnSecondaryContainer(t))
+			}
+			if code.Clicked() {
+				s.goCode = !s.goCode
+			}
+			run := ui.PrimaryButton(c.Key("send"), l10n.T("curl.send")).Height(24)
+			run.Label(l10n.T("curl.sendHint")).Disabled(s.running)
+			if run.Clicked() && !s.running {
+				s.sendContext(ctx, reload)
+			}
+		})
+		// A long header or URL wraps within the request card. Cap the code
+		// so that the response still has room to be read, and let the code
+		// scroll inside it when the request has more lines to show.
+		s.request.ShowSized(c, "request", text, name, requestHeight(text))
+	})
+}
+
+// panelCard builds the shared surface of the request and answer panes: one
+// border, radius and canvas, so the two read as the same kind of block.
+func panelCard(c *ui.Context, key string, t *ui.Theme) ui.Element {
+	return ui.Column(c.Key(key)).FillWidth().MinHeight(0).
+		Radius(uitheme.RadiusSmall).Border(1, uitheme.CardBorder(t)).
+		Background(uitheme.Card(t)).Clip()
+}
+
+// panelHeader builds the shared heading strip of a panel card: controls on
+// one line over a quiet surface, separated from the code below.
+func panelHeader(c *ui.Context, key string, t *ui.Theme, body func()) {
+	ui.Row(c.Key(key)).Shrink(0).FillWidth().Padding(6, 8).Gap(8).
+		AlignItems(ui.Center).Background(uitheme.SurfaceLow(t)).
+		BorderWidth(0, 0, 1, 0).BorderColor(uitheme.OutlineVariant(t)).
+		Children(body)
+}
+
+// requestHeight sizes the request card for the lines it holds, between a
+// compact minimum and a cap that keeps the answer visible beside it.
+func requestHeight(text string) float32 {
+	const lineHeight, minHeight, maxHeight = float32(20), float32(44), float32(132)
 	lines := strings.Count(text, "\n") + 1
-	height := float32(lines) * 20
-	if height > 200 {
-		height = 200
+	height := float32(lines) * lineHeight
+	if height < minHeight {
+		height = minHeight
 	}
-	s.request.ShowSized(c, "request", text, name, height)
+	if height > maxHeight {
+		height = maxHeight
+	}
+	return height
 }
 
 const (
@@ -218,7 +273,9 @@ func (s *State) finish(out *sent, started time.Time) {
 	s.page = 0
 }
 
-// viewAnswer builds what came back, in its two tabs.
+// viewAnswer builds what came back, in its two tabs. The tabs, status and
+// result actions share one header over a single code card, so the answer
+// reads as one panel and keeps the height that separate toolbars took.
 func (s *State) viewAnswer(c *ui.Context, t *ui.Theme) {
 	if s.running {
 		ui.Row(c.Key("sending")).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -235,31 +292,40 @@ func (s *State) viewAnswer(c *ui.Context, t *ui.Theme) {
 		ui.Text(c, out.err.Error()).FontSize(11).TextColor(t.TextMuted).Wrap()
 		return
 	}
-	ui.Row(c.Key("answer-head")).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Segmented(c.Key("page"), &s.page, l10n.T("curl.raw"), "JSON")
-		ui.Text(c, out.status).FontSize(11).Bold()
-		ui.Text(c, out.took.String()).FontSize(11).TextColor(t.TextMuted)
-	})
-	// The answer is code — a response's headers and body, or the JSON of
-	// one — and is read as code: highlighted, wrapped, and read-only.
-	if s.page == 1 {
-		if out.structuredErr != nil {
-			result.Error(c, "answer-error", l10n.Tf("curl.invalidJSON", map[string]any{"error": out.structuredErr.Error()}))
-			return
-		}
-		s.view.Show(c, "answer", out.structured, "answer.json")
-		return
-	}
-	if out.truncated {
-		ui.Text(c, l10n.T("curl.truncated")).FontSize(11).TextColor(t.TextMuted).Wrap()
-	}
-	// The raw response, as a person pastes it into a report: the status
-	// line, the headers, and the body.
-	raw := out.status + "\n" + out.headers + "\n" + out.body
+
 	// The headers are "Name: value" lines, which the TOML reader colors as
 	// a document's fields: there is no HTTP language, and a page of one
 	// color is harder to read than one with its names set apart.
-	s.view.Show(c, "answer", raw, "answer.ini")
+	text, filename, actionKey := out.status+"\n"+out.headers+"\n"+out.body, "answer.ini", "curl-answer-raw"
+	invalidJSON := false
+	if s.page == 1 {
+		text, filename, actionKey = out.structured, "answer.json", "curl-answer-json"
+		invalidJSON = out.structuredErr != nil
+	}
+
+	card := panelCard(c, "answer-card", t).Grow(1)
+	card.Children(func() {
+		panelHeader(c, "answer-head", t, func() {
+			ui.Segmented(c.Key("page"), &s.page, l10n.T("curl.raw"), "JSON")
+			ui.Text(c, out.status).FontSize(11).Bold()
+			ui.Text(c, out.took.String()).FontSize(11).TextColor(t.TextMuted)
+			ui.Box(c).Grow(1)
+			if !invalidJSON && s.resultActions != nil {
+				s.resultActions(c, actionKey, text, nil)
+			}
+		})
+		if invalidJSON {
+			result.Error(c, "answer-error", l10n.Tf("curl.invalidJSON", map[string]any{"error": out.structuredErr.Error()}))
+			return
+		}
+		if s.page == 0 && out.truncated {
+			ui.Text(c, l10n.T("curl.truncated")).FontSize(11).TextColor(t.TextMuted).
+				Wrap().Padding(4, 10)
+		}
+		// The answer is code — a response's headers and body, or the JSON
+		// of one — and is read as code: highlighted, wrapped, and read-only.
+		s.view.Show(c, "answer", text, filename)
+	})
 }
 
 // SetText makes the panel read text as if the document held it.

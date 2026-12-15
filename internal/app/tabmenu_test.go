@@ -36,9 +36,20 @@ func TestTabMenuOffersCloseOthersAndTheFile(t *testing.T) {
 	}
 
 	// The second tab, the one just opened, holds no file. A right click is
-	// what opens the menu, on the tab it pressed — here by its place, the
-	// two tabs having no file to name them apart.
-	tester.RightClickAt(200, 20)
+	// what opens the menu, on the tab it pressed: find that tab by its
+	// title rather than an x coordinate, whose tab widths depend on the
+	// platform's font.
+	var active ui.AccessInfo
+	for _, info := range tester.AccessAll() {
+		if info.Role == ui.RoleTab && info.Selected {
+			active = info
+			break
+		}
+	}
+	if active.Bounds.W == 0 {
+		t.Fatalf("the shown tab is missing: %+v", tester.AccessAll())
+	}
+	tester.RightClickAt(active.Bounds.X+active.Bounds.W/2, active.Bounds.Y+active.Bounds.H/2)
 	tester.Frame()
 	menu := tester.Menu()
 	for _, want := range []string{l10n.T("tab.menu.close"), l10n.T("tab.menu.closeOthers"), l10n.T("tab.menu.closeSaved"), l10n.T("tab.noPath")} {

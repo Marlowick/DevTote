@@ -32,6 +32,13 @@ type State struct {
 	fromDir Direction
 	// view is the editor the result shows in, kept across frames.
 	view result.Code
+	// resultActions builds the row that copies or saves the answer.
+	resultActions func(*ui.Context, string, string, func() bool)
+}
+
+// SetResultActions gives the panel the editor's row of result actions.
+func (s *State) SetResultActions(fn func(*ui.Context, string, string, func() bool)) {
+	s.resultActions = fn
 }
 
 // View builds the panel: which way to read, and what it comes to.
@@ -56,6 +63,9 @@ func (s *State) View(c *ui.Context, document string) {
 			components.Empty(c, t, "convert-idle", l10n.T("convert.empty.title"),
 				l10n.T("convert.empty.body"), nil)
 		default:
+			if s.resultActions != nil {
+				s.resultActions(c, "convert-actions", s.out, nil)
+			}
 			s.view.Show(c, "convert-out", s.out, s.filename())
 		}
 	})

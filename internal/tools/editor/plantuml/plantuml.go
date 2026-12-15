@@ -4,6 +4,7 @@ package plantuml
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/Marlowick/DevTote/internal/ui/components"
@@ -68,6 +69,12 @@ func (s *State) RunContext(ctx context.Context, document string, done func(func(
 		data, err := diagram.Render(ctx, diagram.PlantUML, text, Command, diagram.Style{
 			Theme: theme, PlantUSVG: true,
 		})
+		if err != nil {
+			var derr *diagram.Error
+			if errors.As(err, &derr) && derr.Missing {
+				err = errors.New(l10n.Tf("panel.programMissing", map[string]any{"program": Command}))
+			}
+		}
 		done(func() { s.image.SetResult(data, err, text, time.Since(started)) })
 	}()
 }

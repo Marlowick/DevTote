@@ -1,22 +1,17 @@
 package app
 
 import (
-	"errors"
-	"os"
-
 	"github.com/egoist/mygo"
 
 	"github.com/Marlowick/DevTote/internal/l10n"
 )
 
-// toastFileProblem reports why a file did not open, and for a file that is
-// gone asks whether to forget or to find it again: a remembered path that
-// no longer works is not something a message alone can fix.
+// toastFileProblem reports why a file did not open. Missing remembered
+// files are handled by openRecent, which offers to forget or locate them;
+// a file named directly (Open, drag, CLI) gets an ordinary error instead
+// of a dialog about recent files.
 func (a *App) toastFileProblem(path string, err error) {
-	if errors.Is(err, os.ErrNotExist) {
-		a.askMissingFile(path)
-		return
-	}
+	_ = path
 	a.toastError(l10n.Tf("file.openFailed", map[string]any{"error": err.Error()}))
 }
 

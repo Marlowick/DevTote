@@ -236,3 +236,20 @@ func TestDeleteRemoveFailureOnWritableFileLetsItSaveAgain(t *testing.T) {
 		t.Fatalf("saved note = %q, %v", data, err)
 	}
 }
+
+func TestFailedNoteLinkShowsErrorToast(t *testing.T) {
+	dir := t.TempDir()
+	a, nb, _, _ := deleteTestApp(t, dir)
+	a.prepareNotebook(nb)
+	ed := nb.Editors()[0]
+	ed.FollowLink("note:missing.md")
+	if ed.LinkError() == nil {
+		t.Fatal("the editor did not keep the link failure")
+	}
+	if len(a.toasts) != 1 || !strings.Contains(a.toasts[0].Title, "missing.md") {
+		t.Fatalf("toasts = %+v, want one error naming the missing note", a.toasts)
+	}
+	if a.toasts[0].Type != "error" || a.toasts[0].Timeout >= 0 {
+		t.Fatalf("link failure toast = %+v, want a persistent error", a.toasts[0])
+	}
+}

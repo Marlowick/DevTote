@@ -28,7 +28,7 @@ func sideBySide(c *ui.Context, key string, share *splitShare, left, right func()
 	if percent <= 0 {
 		percent = float32(defaultSplitShare)
 	}
-	ui.SplitPercent(c.Key(key), &percent, left, right).Fill()
+	ui.SplitPercent(c.Key(key), &percent, left, right).Grow(1).FillWidth().MinHeight(0)
 	if percent != float32(*share) {
 		*share = splitShare(percent)
 	}
@@ -64,12 +64,15 @@ func toolTitle(c *ui.Context, name, source, description string, close func()) {
 				return
 			}
 			btn := ui.Box(c.Key("close")).Shrink(0).Size(28, 28).Center().Radius(uitheme.RadiusSmall).
-				Focusable().Role(ui.RoleButton).Label(l10n.Tf("panel.close", map[string]any{"panel": name}))
+				Focusable().Role(ui.RoleButton).Label(l10n.Tf("panel.close", map[string]any{"panel": name})).
+				Cursor(ui.CursorPointer)
 			btn.TextColor(t.TextMuted)
 			btn.Children(func() {
 				ui.Text(c, "×").FontSize(13)
 			})
-			if btn.Hovered() {
+			if btn.Pressed() {
+				btn.Background(t.SurfacePressed).TextColor(t.Text)
+			} else if btn.Hovered() {
 				btn.Background(uitheme.SurfaceHigh(t)).TextColor(t.Text)
 			}
 			if btn.Clicked() {

@@ -45,9 +45,9 @@ func (c Category) Label() string { return l10n.T("category." + string(c)) }
 // and keeps its mount order within that group.
 func (c Category) Rank() int {
 	switch c {
-	case CategoryTools:
-		return 0
 	case CategoryEditor:
+		return 0
+	case CategoryTools:
 		return 1
 	case CategoryCompare:
 		return 2

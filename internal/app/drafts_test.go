@@ -4,6 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/egoist/mygo"
 
 	"github.com/Marlowick/DevTote/internal/core/settings"
 	editorTool "github.com/Marlowick/DevTote/internal/tools/editor"
@@ -225,5 +228,77 @@ func TestSavingAnUntitledTabDropsItsDraft(t *testing.T) {
 	a.dropDraftOf(e)
 	if got := len(a.drafts()); got != 0 {
 		t.Fatalf("drafts after Save As = %d, want none", got)
+	}
+}
+
+func TestSaveAsExistingFileDropsOldPathDraft(t *testing.T) {
+	t.Setenv("MYGO_LOCALE", "en")
+	a, factories := commandTestApp(t, "en")
+	a.tools.Bind(a.ws.Registry(), factories)
+	t.Cleanup(func() { _ = a.ws.CloseAll() })
+	dir := t.TempDir()
+	a.store = settings.Open(filepath.Join(dir, "settings.json"))
+
+	original := filepath.Join(dir, "original.txt")
+	if err := os.WriteFile(original, []byte("on disk\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !a.openPathQuietly(original, string(editorTool.Plain)) {
+		t.Fatal("the file did not open")
+	}
+	e := a.ws.Current().(*editorTool.Tab)
+	e.SetText("unsaved draft\n")
+	a.saveDirtyDrafts()
+	drafts := a.drafts()
+	if len(drafts) != 1 || drafts[0].Path != original {
+		t.Fatalf("drafts = %+v, want one for %s", drafts, original)
+	}
+
+	// Simulate the next run: close everything and restore the draft.
+	if err := a.ws.CloseAll(); err != nil {
+		t.Fatal(err)
+	}
+	a.restoreSession()
+	if a.ws.Len() != 1 {
+		t.Fatalf("restored tabs = %d, want the drafted file", a.ws.Len())
+	}
+	e = a.ws.Current().(*editorTool.Tab)
+	if e.Location() != original || e.Text() != "unsaved draft\n" || !e.Dirty() {
+		t.Fatalf("restored = %q dirty=%v, want draft at %s", e.Text(), e.Dirty(), original)
+	}
+
+	copyPath := filepath.Join(dir, "copy.txt")
+	a.saveDialog = func(mygo.SaveDialogOptions) (string, error) { return copyPath, nil }
+	a.ws.SetActive(a.ws.IndexOf(e))
+	a.saveTabAs()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if data, err := os.ReadFile(copyPath); err == nil && string(data) == "unsaved draft\n" {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if data, err := os.ReadFile(copyPath); err != nil || string(data) != "unsaved draft\n" {
+		t.Fatalf("saved copy = %q (%v)", data, err)
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(a.drafts()) == 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := a.drafts(); len(got) != 0 {
+		t.Fatalf("drafts after Save As = %+v, want none (stale old-path draft)", got)
+	}
+	// Let the SaveAs completion finish drawing before closing tabs.
+	time.Sleep(100 * time.Millisecond)
+	if err := a.ws.CloseAll(); err != nil {
+		t.Fatal(err)
+	}
+	a.restoreSession()
+	if a.ws.Len() != 0 {
+		t.Fatalf("restart restored %d tabs after Save As, want none", a.ws.Len())
 	}
 }

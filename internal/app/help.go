@@ -21,7 +21,6 @@ type helpPage int
 const (
 	helpGuidePage helpPage = iota
 	helpShortcutsPage
-	helpHelpersPage
 )
 
 // showHelp opens the short guide from the Help menu.
@@ -36,15 +35,6 @@ func (a *App) showHelp() {
 func (a *App) showShortcuts() {
 	a.helpOpen = true
 	a.helpPage = helpShortcutsPage
-	a.draw()
-}
-
-// showHelpers opens the page that says which optional programs are
-// installed, and how to get the ones that are not.
-func (a *App) showHelpers() {
-	a.helpOpen = true
-	a.helpPage = helpHelpersPage
-	a.helpersProbed = false
 	a.draw()
 }
 
@@ -65,44 +55,37 @@ func (a *App) helpView(c *ui.Context) {
 			Label(l10n.T("help.title"))
 		panel.Children(func() {
 			// The document carries its own first heading; the dialog keeps
-			// only the way out, so the guide's title is not printed twice.
-			ui.Row(c.Key("help-heading")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, helpPageTitle(a.helpPage)).FontSize(theme.TextCaption).TextColor(t.TextMuted).Grow(1)
-				for _, page := range []struct {
-					page  helpPage
-					title string
-				}{{helpGuidePage, l10n.T("help.guide")}, {helpShortcutsPage, l10n.T("help.shortcuts")}, {helpHelpersPage, l10n.T("help.helpers")}} {
-					button := ui.Button(c.Key("help-tab-"+itoa(int(page.page))), page.title)
-					button.Disabled(page.page == a.helpPage)
-					if button.Clicked() {
-						a.helpPage = page.page
-					}
+			// only the pages and the way out, so the guide's title is not
+			// printed twice. One segmented control replaces a row of
+			// primary buttons and says which page is open at a glance.
+			pages := []struct {
+				page  helpPage
+				title string
+			}{{helpGuidePage, l10n.T("help.guide")}, {helpShortcutsPage, l10n.T("help.shortcuts")}}
+			titles := make([]string, len(pages))
+			selected := 0
+			for i, page := range pages {
+				titles[i] = page.title
+				if page.page == a.helpPage {
+					selected = i
 				}
-				ui.Button(c.Key("help-close"), l10n.T("action.close")).OnClick(func() { a.helpOpen = false })
-			})
-			if a.helpPage == helpHelpersPage {
-				a.helpersView(c)
-				return
 			}
+			ui.Row(c.Key("help-heading")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				tabs := ui.Segmented(c.Key("help-tabs"), &selected, titles...)
+				tabs.Label(l10n.T("help.title"))
+				if tabs.Changed() && selected >= 0 && selected < len(pages) {
+					a.helpPage = pages[selected].page
+				}
+				ui.Box(c).Grow(1)
+				ui.Button(c.Key("help-close"), l10n.T("action.close")).Height(28).OnClick(func() { a.helpOpen = false })
+			})
 			ui.Scroll(c.Key("help-scroll")).Grow(1).FillWidth().Children(func() {
 				theme.MarkdownColumn(c, "help-document", func() {
-					markdown.View(c.Key("help-text"), a.helpText(), &markdown.Options{Theme: theme.Markdown(t)})
+					markdown.View(c.Key("help-text"), a.helpText(), &markdown.Options{Theme: theme.Markdown(t), WrapCode: true})
 				})
 			})
 		})
 	})
-}
-
-// helpPageTitle names the page in the heading.
-func helpPageTitle(page helpPage) string {
-	switch page {
-	case helpShortcutsPage:
-		return l10n.T("help.shortcuts")
-	case helpHelpersPage:
-		return l10n.T("help.helpers")
-	default:
-		return l10n.T("help.guide")
-	}
 }
 
 // helpText is what the open page shows.
@@ -120,27 +103,50 @@ func (a *App) shortcutList() string {
 	var b strings.Builder
 	b.WriteString("# " + l10n.T("help.shortcuts") + "\n\n")
 	b.WriteString(l10n.T("help.shortcutsIntro") + "\n\n")
-	seen := make(map[string]bool, len(a.commands))
-	rows := make([]struct{ keys, title string }, 0, len(a.commands))
+	seen := make(map[string]bool, len(a.commands)+12)
+	rows := make([]struct {
+		keys  string
+		title string
+	}, 0, len(a.commands)+12)
+	add := func(keys, title string) {
+		if keys == "" || seen[keys] {
+			return
+		}
+		seen[keys] = true
+		rows = append(rows, struct {
+			keys  string
+			title string
+		}{keys, title})
+	}
 	for _, item := range a.commands {
-		if item.Shortcut.Key == ui.KeyUnknown || seen[item.ID] {
+		if item.Shortcut.Key == ui.KeyUnknown {
 			continue
 		}
-		seen[item.ID] = true
-		rows = append(rows, struct{ keys, title string }{
-			keys:  ui.ShortcutText(item.Shortcut.Mods, item.Shortcut.Key),
-			title: a.menuTitle(item),
-		})
+		add(ui.ShortcutText(item.Shortcut.Mods, item.Shortcut.Key), a.menuTitle(item))
 	}
-	// The window keys the app binds without a palette command are listed
-	// after them, from the same list the bindings read.
-	for _, extra := range []struct{ keys, key string }{
-		{"Cmd/Ctrl+1…9", "help.shortcut.tabNumber"},
-		{"Cmd/Ctrl+Shift+N", "help.shortcut.searchNotes"},
-		{"Ctrl+Option+Cmd+N", "help.shortcut.newFromMode"},
-		{"Cmd/Ctrl+E", "help.shortcut.toggleNote"},
+	// Window and menu keys the app binds without a palette command: each
+	// chord is added once, through the same deduplication as the commands.
+	for _, extra := range []struct {
+		mods  ui.Modifiers
+		key   ui.Key
+		raw   string
+		title string
+	}{
+		{ui.Cmd, ui.KeyN, "", "help.shortcut.newPlain"},
+		{ui.Cmd, ui.KeyEqual, "", "help.shortcut.enlarge"},
+		{ui.Cmd, ui.KeyMinus, "", "help.shortcut.shrink"},
+		{ui.Cmd, ui.Key0, "", "help.shortcut.resetZoom"},
+		{ui.Cmd, ui.KeyF, "", "help.shortcut.find"},
+		{ui.Cmd | ui.Alt, ui.KeyF, "", "help.shortcut.replace"},
+		{ui.Cmd, ui.KeyE, "", "help.shortcut.toggleNote"},
+		{0, 0, "Cmd/Ctrl+1…9", "help.shortcut.tabNumber"},
+		{newFromModeMods(), ui.KeyN, "", "help.shortcut.newFromMode"},
 	} {
-		rows = append(rows, struct{ keys, title string }{extra.keys, l10n.T(extra.key)})
+		keys := extra.raw
+		if keys == "" {
+			keys = ui.ShortcutText(extra.mods, extra.key)
+		}
+		add(keys, l10n.T(extra.title))
 	}
 	if len(rows) == 0 {
 		return b.String()
@@ -164,12 +170,12 @@ func guideIn(locale string) string {
 	chinese := strings.HasPrefix(strings.ToLower(locale), "zh")
 	if chinese {
 		if data, err := helpGuides.ReadFile("help/guide_zh-Hans.md"); err == nil {
-			return string(data)
+			return strings.ReplaceAll(string(data), "\r\n", "\n")
 		}
 	}
 	data, err := helpGuides.ReadFile("help/guide_en.md")
 	if err != nil {
 		panic(err)
 	}
-	return string(data)
+	return strings.ReplaceAll(string(data), "\r\n", "\n")
 }

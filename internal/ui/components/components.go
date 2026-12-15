@@ -39,7 +39,11 @@ const (
 // Panel builds a tool's whole body: the room around it, the sections down
 // it, and the scrolling it does when there is more than fits.
 func Panel(c *ui.Context, key string, body func()) ui.Element {
-	return ui.Column(c.Key(key)).Fill().FillWidth().Children(func() {
+	// Grow rather than Fill: a panel is shown under the window's title and
+	// tab bars and beside its status line, so it takes the room those leave
+	// instead of the full window height. Filling the window pushed the status
+	// line off screen and made the last card's bottom unreachable.
+	return ui.Column(c.Key(key)).Grow(1).FillWidth().MinHeight(0).Children(func() {
 		ui.Scroll(c.Key(key + "-scroll")).Grow(1).FillWidth().Children(func() {
 			ui.Column(c.Key(key+"-body")).FillWidth().
 				Padding(padY, padX).Gap(gapY).Children(body)
@@ -54,7 +58,7 @@ func Grow(c *ui.Context, key string, body func()) ui.Element {
 
 // PanelFixed is a Panel whose content is not to scroll.
 func PanelFixed(c *ui.Context, key string, body func()) ui.Element {
-	return ui.Column(c.Key(key)).Fill().FillWidth().
+	return ui.Column(c.Key(key)).Grow(1).FillWidth().MinHeight(0).
 		Padding(padY, padX).Gap(gapY).Children(body)
 }
 
@@ -149,11 +153,17 @@ func Empty(c *ui.Context, t *ui.Theme, key, title, hint string, body func()) ui.
 // Error builds what a panel says when what it was given it cannot read.
 // GitHub gives an error a subtle danger container and a dark red ink.
 func Error(c *ui.Context, t *ui.Theme, key, message string) ui.Element {
+	return ErrorTitled(c, t, key, l10n.T("common.cannotRead"), message)
+}
+
+// ErrorTitled is Error with a caller-chosen heading, so a renderer failure
+// says it could not render rather than that it could not read input.
+func ErrorTitled(c *ui.Context, t *ui.Theme, key, title, message string) ui.Element {
 	return ui.Column(c.Key(key)).FillWidth().Shrink(0).Gap(4).
 		Padding(12, 16).Radius(theme.RadiusSmall).
 		Background(theme.ErrorContainer(t)).
 		Children(func() {
-			ui.Text(c, l10n.T("common.cannotRead")).FontSize(theme.TextSmall).Bold().
+			ui.Text(c, title).FontSize(theme.TextSmall).Bold().
 				TextColor(theme.OnErrorContainer(t))
 			ui.Text(c, message).FontSize(theme.TextSmall).TextColor(theme.OnErrorContainer(t))
 		})
@@ -161,7 +171,7 @@ func Error(c *ui.Context, t *ui.Theme, key, message string) ui.Element {
 
 // Hint builds the line under a field.
 func Hint(c *ui.Context, t *ui.Theme, text string) ui.Element {
-	return ui.Text(c, text).FontSize(theme.TextSmall).TextColor(t.TextMuted)
+	return ui.Text(c, text).FontSize(theme.TextSmall).TextColor(t.TextMuted).Wrap()
 }
 
 // Menu builds a list of choices hanging under the control that opened it:

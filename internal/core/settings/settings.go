@@ -92,12 +92,12 @@ func Open(path string) *Store {
 		return s
 	}
 	if err != nil {
-		s.err = fmt.Errorf("read settings %q: %w", path, err)
+		s.err = fmt.Errorf("read settings \"%s\": %w", path, err)
 		return s
 	}
 	var fresh Settings
 	if err := json.Unmarshal(data, &fresh); err != nil {
-		s.err = fmt.Errorf("decode settings %q: %w", path, err)
+		s.err = fmt.Errorf("decode settings \"%s\": %w", path, err)
 		return s
 	}
 	s.data = fresh
@@ -176,6 +176,34 @@ func (s *Store) SetRegexRecipes(recipes []RegexRecipe) error {
 	return s.persist(data)
 }
 
+// SetCommand records the program a tool runs under key ("qr", "mermaid",
+// "plantuml"), replacing the one on PATH.
+func (s *Store) SetCommand(key, path string) error {
+	s.mu.Lock()
+	if s.data.Commands == nil {
+		s.data.Commands = make(map[string]string)
+	}
+	s.data.Commands[key] = path
+	data := s.data
+	s.mu.Unlock()
+	return s.persist(data)
+}
+
+// ClearCommand forgets a configured program path, returning the tool to
+// the default program on PATH.
+func (s *Store) ClearCommand(key string) error {
+	s.mu.Lock()
+	if s.data.Commands != nil {
+		delete(s.data.Commands, key)
+		if len(s.data.Commands) == 0 {
+			s.data.Commands = nil
+		}
+	}
+	data := s.data
+	s.mu.Unlock()
+	return s.persist(data)
+}
+
 // SetTheme remembers the appearance chosen in the View menu.
 func (s *Store) SetTheme(theme string) error {
 	s.mu.Lock()
@@ -235,11 +263,11 @@ func (s *Store) SetRecipes(recipes []Recipe) error {
 func (s *Store) Reload() (Settings, error) {
 	data, err := os.ReadFile(s.path) //nolint:gosec // The user owns and chooses this settings file.
 	if err != nil {
-		err = fmt.Errorf("read settings %q: %w", s.path, err)
+		err = fmt.Errorf("read settings \"%s\": %w", s.path, err)
 	} else {
 		var fresh Settings
 		if decodeErr := json.Unmarshal(data, &fresh); decodeErr != nil {
-			err = fmt.Errorf("decode settings %q: %w", s.path, decodeErr)
+			err = fmt.Errorf("decode settings \"%s\": %w", s.path, decodeErr)
 		} else {
 			s.mu.Lock()
 			defer s.mu.Unlock()
@@ -343,7 +371,7 @@ func (s *Store) persist(data Settings) error {
 		return fmt.Errorf("make settings directory: %w", err)
 	}
 	if err := fileio.WriteFileAtomic(s.path, append(body, '\n'), 0o600); err != nil {
-		return fmt.Errorf("write settings %q: %w", s.path, err)
+		return fmt.Errorf("write settings \"%s\": %w", s.path, err)
 	}
 	return nil
 }

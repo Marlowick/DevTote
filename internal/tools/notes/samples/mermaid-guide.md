@@ -6,10 +6,11 @@ tags: [guide, diagrams, mermaid]
 # Mermaid guide
 
 Mermaid writes diagrams as text. Open the **Mermaid** tool from `Cmd+K`,
-beside a document, paste a block below, and choose **Run**. The renderer
-is the local `mmdc` program; choose its path in `settings.json` when it
-is not on the path. A fenced block in a note renders as it scrolls into
-view, with the local renderer. The same block opens in the Mermaid panel.
+beside a document, paste a block below, and choose **Render diagram**. The
+renderer is the local `mmdc` program; when it is not on PATH, set its path in
+Settings → Optional programs (or under `commands` in `settings.json`). Once
+rendering is allowed, a fenced block in a note renders as it scrolls into view
+with the local renderer. The same block opens in the Mermaid panel.
 
 ## Flowcharts
 

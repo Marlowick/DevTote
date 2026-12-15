@@ -102,7 +102,7 @@ func TestPaletteCategoryOrderAndEditorPanels(t *testing.T) {
 	items := a.paletteCommands()
 
 	order := []string{
-		tool.CategoryTools.Label(), tool.CategoryEditor.Label(),
+		tool.CategoryEditor.Label(), tool.CategoryTools.Label(),
 		tool.CategoryCompare.Label(), tool.CategoryNotes.Label(),
 		tool.CategoryFile.Label(), tool.CategoryTabs.Label(),
 		tool.CategoryApplication.Label(),

@@ -1,6 +1,8 @@
 package app
 
 import (
+	"runtime"
+
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Marlowick/DevTote/internal/l10n"
@@ -57,17 +59,28 @@ func (a *App) statusBar(c *ui.Context) {
 	})
 }
 
+// modifierName is the command-key label of the platform for messages.
+func modifierName() string {
+	if runtime.GOOS == "darwin" {
+		return "Cmd"
+	}
+	return "Ctrl"
+}
+
 // zoomControl builds the two zoom buttons and the size they set, between
 // them as an editor does: − narrows, + enlarges, and the text says by how
 // much. The keys are the app's own, bound with the window's shortcuts.
 func (a *App) zoomControl(c *ui.Context, theme *ui.Theme) {
 	ui.Row(c.Key("zoom")).Shrink(0).Gap(2).AlignItems(ui.Center).Children(func() {
 		out := ui.Box(c.Key("zoom-out")).Size(20, 20).Center().Radius(uitheme.RadiusSmall).
-			Focusable().Role(ui.RoleButton).Label(l10n.T("status.zoomOut")).
-			Tooltip(l10n.T("status.zoomOut"))
+			Focusable().Role(ui.RoleButton).Label(l10n.Tf("status.zoomOut", map[string]any{"mod": modifierName()})).
+			Tooltip(l10n.Tf("status.zoomOut", map[string]any{"mod": modifierName()})).
+			Cursor(ui.CursorPointer)
 		out.TextColor(theme.TextMuted)
 		out.Children(func() { ui.Text(c, "−").FontSize(uitheme.TextSmall) })
-		if out.Hovered() {
+		if out.Pressed() {
+			out.Background(theme.SurfacePressed).TextColor(theme.Text)
+		} else if out.Hovered() {
 			out.Background(theme.SurfaceHover).TextColor(theme.Text)
 		}
 		if out.Clicked() {
@@ -76,11 +89,14 @@ func (a *App) zoomControl(c *ui.Context, theme *ui.Theme) {
 		ui.Textf(c, "%d%%", int(a.zoom()*100+0.5)).FontSize(uitheme.TextSmall).
 			TextColor(theme.TextMuted)
 		in := ui.Box(c.Key("zoom-in")).Size(20, 20).Center().Radius(uitheme.RadiusSmall).
-			Focusable().Role(ui.RoleButton).Label(l10n.T("status.zoomIn")).
-			Tooltip(l10n.T("status.zoomIn"))
+			Focusable().Role(ui.RoleButton).Label(l10n.Tf("status.zoomIn", map[string]any{"mod": modifierName()})).
+			Tooltip(l10n.Tf("status.zoomIn", map[string]any{"mod": modifierName()})).
+			Cursor(ui.CursorPointer)
 		in.TextColor(theme.TextMuted)
 		in.Children(func() { ui.Text(c, "+").FontSize(uitheme.TextSmall) })
-		if in.Hovered() {
+		if in.Pressed() {
+			in.Background(theme.SurfacePressed).TextColor(theme.Text)
+		} else if in.Hovered() {
 			in.Background(theme.SurfaceHover).TextColor(theme.Text)
 		}
 		if in.Clicked() {
@@ -197,7 +213,8 @@ func (a *App) statusAction(c *ui.Context, it workspace.StatusItem) {
 	// pointer that pauses on it: the item's own label names it, and its
 	// detail is the tip that shows on hover, as a toolbar button's does.
 	b := ui.Box(c.Key("status-action-"+statusItemKey(it))).Shrink(0).Size(28, 28).Center().
-		Radius(uitheme.RadiusSmall).Focusable().Role(ui.RoleButton).Label(it.Label)
+		Radius(uitheme.RadiusSmall).Focusable().Role(ui.RoleButton).Label(it.Label).
+		Cursor(ui.CursorPointer)
 	if it.ID == statusIDDanger {
 		// An action that reports a fault wears the danger ink and the room
 		// of a line of text: it is a message to read, not a button to find.
@@ -243,6 +260,8 @@ func (a *App) statusAction(c *ui.Context, it workspace.StatusItem) {
 		}
 	})
 	switch {
+	case b.Pressed() && !it.Disabled:
+		b.Background(theme.SurfacePressed)
 	case it.Active:
 		b.Background(uitheme.SecondaryContainer(theme))
 		b.TextColor(uitheme.OnSecondaryContainer(theme))

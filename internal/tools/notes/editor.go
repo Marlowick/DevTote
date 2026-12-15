@@ -73,8 +73,12 @@ type Editor struct {
 	anchor    string
 	anchorSeq uint64
 	// onNote asks to show another note, given its file and the heading to
-	// land on. The notebook sets it to follow a note: link.
-	onNote func(file, anchor string)
+	// land on. The notebook sets it to follow a note: link; a failure is
+	// returned so the card can show why the jump failed.
+	onNote func(file, anchor string) error
+	// linkErr is the last note-link failure, shown above the note until
+	// another link is followed or succeeds.
+	linkErr error
 	// onClose asks to take the card out of the notebook. The notebook sets
 	// it; the note's file is untouched either way.
 	onClose func()
@@ -146,6 +150,9 @@ func NewEditor(note Note, bindings []editor.Binding) *Editor {
 	// header shows the title and the footer its tags, so the reading view
 	// starts at the first heading rather than at a box of YAML.
 	e.md.Extensions = parser.Default | parser.ExtFrontmatter
+	// A long code line wraps in the reading view, rather than hiding behind
+	// a horizontal scrollbar in the note card.
+	e.md.WrapCode = true
 	e.md.OnLink = e.follow
 	e.md.LoadImage = e.loadImage
 	e.md.Code = map[string]func(c *ui.Context, b *markdown.CodeBlockView){
@@ -516,6 +523,29 @@ func (e *Editor) Reveal() {
 // Error returns what the last save failed with, if anything.
 func (e *Editor) Error() error { return e.err }
 
+// LinkError returns why the last note link could not be followed, if it
+// failed; nil after a successful jump or before one was tried.
+func (e *Editor) LinkError() error { return e.linkErr }
+
+// FollowLink opens the destination of a link as clicking it in the note
+// does, including reporting a failure to the card and the shell.
+func (e *Editor) FollowLink(dest string) { e.follow(dest) }
+
+// setLinkError records a failed note-link jump and redraws the card.
+func (e *Editor) setLinkError(err error) {
+	e.linkErr = err
+	e.reload(func() {})
+}
+
+// clearLinkError removes a previous failure and redraws when one was shown.
+func (e *Editor) clearLinkError() {
+	if e.linkErr == nil {
+		return
+	}
+	e.linkErr = nil
+	e.reload(func() {})
+}
+
 // ErrDeletingNote is what a save of a note being deleted returns: the file
 // is about to go, and a save must not put it back.
 var ErrDeletingNote = errors.New("notes: the note is being deleted")
@@ -626,6 +656,7 @@ func (e *Editor) viewFocused(c *ui.Context) {
 	e.flushInsert()
 	ui.Column(c.Key("focused")).Fill().Children(func() {
 		e.viewHeader(c, t, true)
+		e.viewLinkError(c, t)
 		sideBySide(c, "note-split", &e.splitShare,
 			func() {
 				// As high as the tab: the source scrolls in its own pane,
@@ -716,10 +747,27 @@ func (e *Editor) viewCard(c *ui.Context) {
 	e.services = c.Services()
 	ui.Column(c.Key("card-" + e.note.Path)).FillWidth().Shrink(0).Children(func() {
 		e.viewHeader(c, c.Theme(), false)
+		e.viewLinkError(c, c.Theme())
 		e.View(c)
 		if e.meta != nil {
 			e.meta(c)
 		}
+	})
+}
+
+// viewLinkError builds the danger strip under a note's header when a
+// note: link could not be opened, so the failure stays visible on the card
+// rather than the click disappearing without a word.
+func (e *Editor) viewLinkError(c *ui.Context, t *ui.Theme) {
+	if e.linkErr == nil {
+		return
+	}
+	ui.Row(c.Key("link-error")).FillWidth().Shrink(0).Padding(8, 20).Gap(8).
+		AlignItems(ui.Center).Background(uitheme.ErrorContainer(t)).
+		BorderWidth(0, 0, 1, 0).BorderColor(uitheme.OutlineVariant(t)).Children(func() {
+		ui.Text(c, e.linkErr.Error()).FontSize(uitheme.TextSmall).
+			TextColor(uitheme.OnErrorContainer(t)).Grow(1).MinWidth(0).
+			Wrap().Selectable()
 	})
 }
 
@@ -746,8 +794,16 @@ func (e *Editor) viewHeader(c *ui.Context, t *ui.Theme, focused bool) {
 		}
 		ui.Box(c).Grow(1)
 		if !focused {
-			// A card's actions sit behind one menu, leaving the header with
-			// only Close and More.
+			// A card offers Edit directly, since it is what a reader looks
+			// for after reading; Delete and Copy link stay behind More.
+			editLabel, editHint := l10n.T("action.edit"), l10n.T("notes.editSource")
+			if !e.preview {
+				editLabel, editHint = l10n.T("editor.preview"), l10n.T("notes.renderNote")
+			}
+			edit := ui.Button(c.Key("card-edit"), editLabel).Height(28).Tooltip(editHint)
+			if edit.Clicked() {
+				e.Toggle()
+			}
 			if e.onClose != nil {
 				e.closeButton(c, t)
 			}
@@ -970,24 +1026,46 @@ func (e *Editor) setSection(slug string) { e.section = slug }
 // also needs one.
 func (e *Editor) follow(dest string) {
 	dest = strings.TrimSpace(dest)
-	switch {
-	case dest == "":
+	if dest == "" {
 		return
+	}
+	hadError := e.linkErr != nil
+	e.linkErr = nil
+	switch {
 	case strings.HasPrefix(dest, "#"):
 		// A heading in this note: it stays here.
 		e.Show(dest[1:])
+		if hadError {
+			e.reload(func() {})
+		}
 	case strings.HasPrefix(dest, NoteScheme):
 		// Another note: its card is brought to the top of the notebook, so
 		// that what the link opened is read from its start.
 		file, anchor := splitNoteLink(strings.TrimPrefix(dest, NoteScheme))
-		if file == "" || e.onNote == nil {
+		if file == "" {
+			e.setLinkError(errors.New(l10n.Tf("notes.linkInvalid", map[string]any{
+				"target": strings.TrimPrefix(dest, NoteScheme),
+			})))
 			return
 		}
-		e.onNote(file, anchor)
+		if e.onNote == nil {
+			e.setLinkError(errors.New(l10n.T("notes.linkUnavailable")))
+			return
+		}
+		if err := e.onNote(file, anchor); err != nil {
+			e.setLinkError(err)
+			return
+		}
+		if hadError {
+			e.reload(func() {})
+		}
 	default:
 		// A web address or a file leaves the app, so the user is asked
 		// first. The dialog blocks, hence the goroutine; the window draws
 		// again once the answer comes.
+		if hadError {
+			e.reload(func() {})
+		}
 		after := e.after
 		if after == nil {
 			after = func(fn func()) { fn() }

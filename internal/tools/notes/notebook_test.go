@@ -270,3 +270,86 @@ func TestSetNotesDirSwitchesTheNotebookWithoutMovingNotes(t *testing.T) {
 		t.Fatalf("switching folders moved or removed the old note: %v", err)
 	}
 }
+
+func TestFailedNoteLinkReportsAndShowsFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.md")
+	if err := os.WriteFile(path, []byte("# A\n\n[Missing](note:missing.md)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ix, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := NewNotebook(workspace.TabID(1), dir, nil)
+	n.SetIndex(func() *Index { return ix })
+	var reported string
+	n.SetLinkError(func(msg string) { reported = msg })
+	n.AppendNotes([]Note{{Path: path, Title: "A", Text: "# A\n\n[Missing](note:missing.md)\n"}})
+	n.revealAt = -1
+	ed := n.Editors()[0]
+	ed.follow("note:missing.md")
+	if ed.LinkError() == nil {
+		t.Fatal("missing note link did not report an error")
+	}
+	msg := ed.LinkError().Error()
+	if !strings.Contains(msg, "missing.md") {
+		t.Fatalf("link error = %q, want the target name", msg)
+	}
+	if reported != msg {
+		t.Fatalf("reported link error = %q, want %q", reported, msg)
+	}
+	if n.Len() != 1 {
+		t.Fatalf("notebook holds %d cards after a failed link, want 1", n.Len())
+	}
+	tester := ui.NewTesterWith(func(c *ui.Context) {
+		c.SetTheme(theme.Light())
+		n.View(c)
+	}, 980, 720, ui.TesterOptions{})
+	tester.Frame()
+	if !tester.HasText(msg) {
+		t.Fatalf("card does not show the link failure %q: %v", msg, tester.Texts())
+	}
+}
+
+func TestInvalidNoteLinkIsRejectedWithMessage(t *testing.T) {
+	dir := t.TempDir()
+	ix, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := NewNotebook(workspace.TabID(1), dir, nil)
+	n.SetIndex(func() *Index { return ix })
+	n.AppendNotes([]Note{{Path: filepath.Join(dir, "a.md"), Title: "A", Text: "# A\n"}})
+	n.revealAt = -1
+	ed := n.Editors()[0]
+	ed.follow("note:../outside.md")
+	if ed.LinkError() == nil || !strings.Contains(ed.LinkError().Error(), "../outside.md") {
+		t.Fatalf("invalid link error = %v, want the refused target named", ed.LinkError())
+	}
+}
+
+func TestGuideNoteLinkOpensBuiltInCard(t *testing.T) {
+	notebookGuide := Note{
+		Path: "guide:notebook-guide.md", Title: "Notebook guide",
+		Text: "# Notebook guide\n\n[Markdown guide](note:markdown-guide.md)\n",
+	}
+	markdownGuide := Note{
+		Path: "guide:markdown-guide.md", Title: "Markdown guide",
+		Text: "# Markdown guide\n",
+	}
+	ix := &Index{Dir: ""}
+	ix.notes = []Note{notebookGuide, markdownGuide}
+	n := NewNotebook(workspace.TabID(1), "", nil)
+	n.SetIndex(func() *Index { return ix })
+	n.AppendNotes([]Note{notebookGuide})
+	n.revealAt = -1
+	ed := n.Editors()[0]
+	ed.follow("note:markdown-guide.md")
+	if ed.LinkError() != nil {
+		t.Fatalf("guide link failed: %v", ed.LinkError())
+	}
+	if n.Len() != 2 {
+		t.Fatalf("notebook holds %d cards after following a guide link, want 2", n.Len())
+	}
+}

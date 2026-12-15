@@ -8,6 +8,7 @@ import (
 	"context"
 	"log"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,6 +34,7 @@ import (
 	"github.com/Marlowick/DevTote/internal/tools/editor/qr"
 	"github.com/Marlowick/DevTote/internal/tools/editor/regexpanel"
 	"github.com/Marlowick/DevTote/internal/tools/notes"
+	"github.com/Marlowick/DevTote/internal/ui/icons"
 	"github.com/Marlowick/DevTote/internal/ui/theme"
 	"github.com/Marlowick/DevTote/internal/workspace"
 )
@@ -147,6 +149,9 @@ type App struct {
 	// that is running, when another begins.
 	noteReads  int
 	noteCancel context.CancelFunc
+	// noteReadDir names the folder a read is loading, empty when none. It
+	// keeps a second search or new-note from starting the same read twice.
+	noteReadDir string
 	// noteReading counts the answers still to be applied: nothing reads the
 	// notes when it is zero.
 	noteReading int
@@ -223,9 +228,14 @@ type App struct {
 	openFiles    func()
 	droppedFiles func()
 	// helperProbes is what the optional programs answered when last asked,
-	// and helpersProbed says whether they were asked at all.
-	helperProbes  []shell.Probe
-	helpersProbed bool
+	// helperDone says which answers have landed, and helpersProbed /
+	// helpersProbing track the whole check.
+	helpersMu      sync.Mutex
+	helperGen      int
+	helperProbes   []shell.Probe
+	helperDone     []bool
+	helpersProbed  bool
+	helpersProbing bool
 	// watchedAt is when the open files were last compared with the disk,
 	// and askingAbout names the files a question is open for.
 	watchedAt   time.Time
@@ -443,9 +453,42 @@ func (a *App) reloadSettings() {
 		return
 	}
 	a.applySettings()
+	a.invalidateSettingsPresets()
 	a.installMenu()
 	a.toast(l10n.T("app.settingsReloaded"))
 	a.draw()
+}
+
+// invalidateSettingsPresets makes open settings pages read their preset
+// drafts from the store again after the file is reloaded or defaults change
+// language.
+func (a *App) invalidateSettingsPresets() {
+	if a.ws == nil {
+		return
+	}
+	for _, tab := range a.ws.Tabs() {
+		if page, ok := tab.(*settingsTab); ok {
+			page.presetsLoaded = false
+		}
+	}
+}
+
+// applyPresets gives the open editors the presets just edited on the
+// settings page, so a change takes effect in the jq and regex menus without
+// reopening the panel or reloading the file.
+func (a *App) applyPresets() {
+	if a.store == nil || a.ws == nil {
+		return
+	}
+	data := a.store.Data()
+	for _, tab := range a.ws.Tabs() {
+		e, ok := tab.(*editorTool.Tab)
+		if !ok {
+			continue
+		}
+		e.SetJQRecipes(recipesOf(data.JQRecipes))
+		e.SetRegexRecipes(regexRecipesOf(data.RegexRecipes))
+	}
 }
 
 func (a *App) showSettingsError(err error) {
@@ -521,17 +564,20 @@ func regexHistoryOf(in []settings.RegexFilter) []regexpanel.Entry {
 // applyCommands gives the panels the programs their settings name, so that
 // a computer that keeps qrencode or plantuml off the path says where.
 func applyCommands(commands map[string]string) {
-	if v := commands["qr"]; v != "" {
-		qr.Command = v
+	qr.Command = commandOr(commands, "qr", "qrencode")
+	merMarkdown.Command = commandOr(commands, "mermaid", "mmdc")
+	diagram.Commands[diagram.Mermaid] = merMarkdown.Command
+	plantuml.Command = commandOr(commands, "plantuml", "plantuml")
+	diagram.Commands[diagram.PlantUML] = plantuml.Command
+}
+
+// commandOr returns the configured program, or the default on PATH when
+// none is configured: clearing a path restores the default program.
+func commandOr(commands map[string]string, key, fallback string) string {
+	if v := strings.TrimSpace(commands[key]); v != "" {
+		return v
 	}
-	if v := commands["mermaid"]; v != "" {
-		merMarkdown.Command = v
-		diagram.Commands[diagram.Mermaid] = v
-	}
-	if v := commands["plantuml"]; v != "" {
-		plantuml.Command = v
-		diagram.Commands[diagram.PlantUML] = v
-	}
+	return fallback
 }
 
 // Store returns what the app remembers, nil before the app is ready.
@@ -650,12 +696,21 @@ func (a *App) barInput(c *ui.Context) {
 
 // emptyView fills the window when no tab is open.
 func (a *App) emptyView(c *ui.Context) {
-	theme := c.Theme()
-	ui.Column(c.Key("empty")).Fill().Center().Gap(10).Children(func() {
-		ui.Text(c, l10n.T("app.empty.title")).FontSize(17).Bold()
-		ui.Text(c, l10n.T("app.empty.body")).
-			TextColor(theme.TextMuted)
-		if ui.PrimaryButton(c, l10n.T("command.newTab.title")).Clicked() {
+	t := c.Theme()
+	ui.Column(c.Key("empty")).Fill().Center().Gap(12).Children(func() {
+		mark := ui.Box(c.Key("empty-mark")).Size(56, 56).Center().
+			Radius(theme.RadiusExtraLarge).Background(theme.SurfaceLow(t)).
+			Border(1, theme.OutlineVariant(t))
+		mark.Children(func() {
+			ui.Icon(c, icons.Format).Size(24, 24).TextColor(t.Accent)
+		})
+		ui.Text(c, l10n.T("app.empty.title")).FontSize(theme.TextDisplay).
+			FontWeight(600).TextColor(t.Text)
+		ui.Text(c, l10n.Tf("app.empty.body", map[string]any{"mod": modifierName()})).
+			FontSize(theme.TextBody).TextColor(t.TextMuted).TextAlign(ui.Center).
+			MaxWidth(440).Wrap()
+		create := ui.PrimaryButton(c.Key("empty-new"), l10n.T("command.newTab.title")).Height(32)
+		if create.Clicked() {
 			a.open(a.defaultTool)
 		}
 	})

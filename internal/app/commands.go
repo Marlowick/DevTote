@@ -1,6 +1,7 @@
 package app
 
 import (
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -275,7 +276,7 @@ func (a *App) bindShortcuts(c *ui.Context) {
 	c.OnWindowShortcut(ui.Cmd, ui.KeyK, a.openPalette)
 	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyN, a.openNotesSearch)
 	c.OnWindowShortcut(ui.Cmd, ui.KeyN, a.newPlainFile)
-	c.OnWindowShortcut(ui.Cmd|ui.Alt|ui.Ctrl, ui.KeyN, a.openNewFilePicker)
+	c.OnWindowShortcut(newFromModeMods(), ui.KeyN, a.openNewFilePicker)
 	// Cmd+T goes through the same command as the palette and the menu, so
 	// that one chord cannot mean a second kind of new tab.
 	c.OnWindowShortcut(ui.Cmd, ui.KeyT, func() { a.run(cmdNewTab) })
@@ -307,6 +308,23 @@ func (a *App) bindShortcuts(c *ui.Context) {
 	c.OnWindowShortcut(ui.Cmd, ui.Key0, a.resetZoom)
 }
 
+// newFromModeMods is the modifier chord for the mode picker: the three-key
+// chord on macOS, and a two-key chord where Option/Cmd are not the platform's.
+func newFromModeMods() ui.Modifiers {
+	if runtime.GOOS == "darwin" {
+		return ui.Cmd | ui.Alt | ui.Ctrl
+	}
+	return ui.Ctrl | ui.Alt
+}
+
+// newFromModeAccelerator is the menu accelerator matching newFromModeMods.
+func newFromModeAccelerator() string {
+	if runtime.GOOS == "darwin" {
+		return "Ctrl+Alt+Cmd+N"
+	}
+	return "Ctrl+Alt+N"
+}
+
 // numberKeys are the digits Cmd takes to a tab, in the order the tabs are
 // counted from: Key1 first.
 var numberKeys = []ui.Key{
@@ -323,7 +341,7 @@ var appKeys = []struct {
 }{
 	{ui.Cmd, ui.KeyK},
 	{ui.Cmd, ui.KeyN},
-	{ui.Cmd | ui.Alt | ui.Ctrl, ui.KeyN},
+	{newFromModeMods(), ui.KeyN},
 	{ui.Ctrl, ui.KeyTab},
 	{ui.Ctrl | ui.Shift, ui.KeyTab},
 	{ui.Cmd, ui.Key1},

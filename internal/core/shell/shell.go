@@ -120,6 +120,9 @@ func Run(ctx context.Context, c Command) (Result, error) {
 	if res.StdoutTruncated || res.StderrTruncated {
 		return res, fmt.Errorf("%w: %d bytes per stream", ErrOutputLimit, c.OutputLimit)
 	}
+	if runErr != nil && (errors.Is(runErr, os.ErrNotExist) || errors.Is(runErr, exec.ErrNotFound)) {
+		return res, fmt.Errorf("%w: %s", ErrNotFound, c.Name)
+	}
 	return res, runErr
 }
 
