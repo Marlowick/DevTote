@@ -109,16 +109,21 @@ func (w *Workspace) Add(t Tab) error {
 	return nil
 }
 
-// Close closes the tab at index i and shows its neighbour. It returns the
-// error the tab's Close returned, having forgotten the tab regardless: a
-// tab that fails to flush its text still leaves the workspace.
+// Close closes the tab at index i and shows its neighbour when it leaves.
+// The tab is forgotten only after its Close succeeds: a tab that cannot
+// release or save its state stays open so the person can retry or cancel.
 func (w *Workspace) Close(i int) error {
 	if i < 0 || i >= len(w.tabs) {
 		return nil
 	}
 	t := w.tabs[i]
-	w.removeAt(i)
-	return t.Close()
+	if err := t.Close(); err != nil {
+		return err
+	}
+	if j := w.IndexOf(t); j >= 0 {
+		w.removeAt(j)
+	}
+	return nil
 }
 
 // CloseTab closes tab t; it reports false when t is not open.

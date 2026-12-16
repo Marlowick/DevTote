@@ -16,6 +16,9 @@
 package diff
 
 import (
+	"context"
+	"fmt"
+
 	"github.com/egoist/mygo/ui"
 	uieditor "github.com/egoist/mygo/ui/editor"
 
@@ -72,6 +75,18 @@ type Tab struct {
 	run         bool
 	running     bool
 	resultReady bool
+	// ctx is the tab's lifetime and taskCancel cancels the comparison in
+	// flight; compareGen drops a result from an older or canceled request.
+	ctx         context.Context
+	cancel      context.CancelFunc
+	taskCancel  context.CancelFunc
+	compareGen  uint64
+	reload      func(func())
+	closed      bool
+	sideErr     string
+	editDraft   string
+	editDraftOK bool
+	editSide    *side.Side
 
 	// formatErr is what a format failed to read, shown in the status bar,
 	// and noChange reports that the texts compare equal.
@@ -84,7 +99,7 @@ type Tab struct {
 	// tabsFn and readTab and readFile are what the sides read other tabs
 	// and files with, given by the app.
 	tabsFn   func() []workspace.Tab
-	readTab  func(title string) (string, bool)
+	readTab  func(id workspace.TabID) (string, bool)
 	readFile func(path string) (string, error)
 	// pickFile asks the app for a file for a side.
 	pickFile func(s *side.Side)
@@ -99,6 +114,7 @@ type Opener interface {
 // New returns a factory for a comparison started with entry.
 func New(o Opener, entry Entry) workspace.Factory {
 	return func(id workspace.TabID) (workspace.Tab, error) {
+		ctx, cancel := context.WithCancel(context.Background())
 		t := &Tab{
 			id:         id,
 			number:     nextNumber(o, entry),
@@ -106,6 +122,8 @@ func New(o Opener, entry Entry) workspace.Factory {
 			layout:     uieditor.DiffSplit,
 			jsonOpts:   diff.DefaultJSONOptions(),
 			pasteShare: 40,
+			ctx:        ctx,
+			cancel:     cancel,
 		}
 		t.old = side.Side{Label: "Old"}
 		t.new = side.Side{Label: "New"}
@@ -145,12 +163,43 @@ func (t *Tab) Title() string {
 // Kind implements workspace.Tab.
 func (t *Tab) Kind() workspace.Kind { return workspace.KindTool }
 
-// Close implements workspace.Tab.
-func (t *Tab) Close() error { return nil }
+// Close implements workspace.Tab: it cancels the comparison in flight and
+// makes a late result harmless.
+func (t *Tab) Close() error {
+	if t.closed {
+		return nil
+	}
+	t.closed = true
+	t.cancelCompare()
+	if t.cancel != nil {
+		t.cancel()
+		t.cancel = nil
+	}
+	return nil
+}
+
+// SetReload gives the tab the app's way to run a background result on the
+// UI thread and ask for a frame.
+func (t *Tab) SetReload(fn func(func())) { t.reload = fn }
+
+func (t *Tab) dispatch(fn func()) {
+	if t.closed {
+		return
+	}
+	if t.reload == nil {
+		fn()
+		return
+	}
+	t.reload(func() {
+		if !t.closed {
+			fn()
+		}
+	})
+}
 
 // SetReader gives the tool what it reads other tabs and files with. The app
 // calls it once, when it makes the tab.
-func (t *Tab) SetReader(tabs func() []workspace.Tab, readTab func(string) (string, bool), readFile func(string) (string, error)) {
+func (t *Tab) SetReader(tabs func() []workspace.Tab, readTab func(workspace.TabID) (string, bool), readFile func(path string) (string, error)) {
 	t.tabsFn, t.readTab, t.readFile = tabs, readTab, readFile
 }
 
@@ -158,10 +207,9 @@ func (t *Tab) SetReader(tabs func() []workspace.Tab, readTab func(string) (strin
 // showing its editor: A is the text of the tab that opened the comparison,
 // and B waits for its own.
 func (t *Tab) SeedOld(text string) {
-	t.old.Source, t.old.Tab, t.old.Path = side.FromText, "", ""
-	t.new.Source, t.new.Tab, t.new.Path = side.FromText, "", ""
+	t.old = side.Side{Label: "Old"}
+	t.new = side.Side{Label: "New"}
 	t.old.SetCollapsed(text)
-	t.new.SetCollapsed("")
 	t.comparedOld, t.comparedNew = "", ""
 }
 
@@ -229,7 +277,7 @@ func (t *Tab) viewInputs(c *ui.Context, theme *ui.Theme) {
 			// The sides take equal room, so that A and B read as the two
 			// ends of one comparison, with the arrow between them.
 			ui.Row(c.Key("a")).Grow(1).AlignItems(ui.Center).Children(func() {
-				t.old.Row(c, "A", t.otherTabTitles(), t.pickFileFor(&t.old))
+				t.old.Row(c, "A", t.otherTabOptions(), t.pickFileFor(&t.old))
 				ui.Box(c).Grow(1)
 			})
 			swap := ui.Box(c.Key("swap")).Shrink(0).Size(28, 28).Center().
@@ -246,7 +294,7 @@ func (t *Tab) viewInputs(c *ui.Context, theme *ui.Theme) {
 				t.run = true
 			}
 			ui.Row(c.Key("b")).Grow(1).AlignItems(ui.Center).Children(func() {
-				t.new.Row(c, "B", t.otherTabTitles(), t.pickFileFor(&t.new))
+				t.new.Row(c, "B", t.otherTabOptions(), t.pickFileFor(&t.new))
 				ui.Box(c).Grow(1)
 			})
 			if t.entry == PreviewDiff {
@@ -328,6 +376,12 @@ func (t *Tab) viewOptions(c *ui.Context, theme *ui.Theme) {
 				t.comparedOld, t.comparedNew = "", ""
 				t.run = true
 			}
+			if t.running {
+				cancel := ui.Button(c.Key("cancel"), l10n.T("action.cancel")).Height(28)
+				if cancel.Clicked() {
+					t.cancelCompare()
+				}
+			}
 
 			// What the last comparison came to, beside the button that
 			// makes the next one.
@@ -392,7 +446,8 @@ func (t *Tab) compareAgain() {
 }
 
 // viewResult builds the third part: the comparison, or what it is doing
-// while it is made.
+// while it is made. An earlier result stays visible under an updating bar
+// while the next one runs.
 func (t *Tab) viewResult(c *ui.Context, theme *ui.Theme) {
 	ui.Column(c.Key("result")).Fill().Children(func() {
 		if !t.sidesFilled() {
@@ -402,11 +457,29 @@ func (t *Tab) viewResult(c *ui.Context, theme *ui.Theme) {
 			})
 			return
 		}
-		// The loader shows only while a comparison is being made: a spinner
-		// left up with nothing behind it asks for a frame for every turn of
-		// its arm, which is a window that never rests.
-		if t.running {
+		if t.running && (!t.resultReady || t.state == nil) {
 			t.viewLoading(c, theme)
+			return
+		}
+		if t.resultReady && t.state != nil {
+			if t.running {
+				t.viewUpdating(c, theme)
+			}
+			if t.sideErr != "" {
+				components.Error(c, theme, "side-error", t.sideErr)
+			}
+			// What a format could not read, above the result it left alone.
+			if t.formatErr != nil {
+				components.Error(c, theme, "format-error", l10n.Tf("diff.invalidFormat", map[string]any{"format": formatLabel(t.format), "error": firstLine(t.formatErr.Error())}))
+			}
+			ui.Column(c.Key("viewer")).Fill().Children(func() {
+				t.state.Layout = t.layout
+				uieditor.DiffView(c.Key("view"), t.state).Fill()
+			})
+			return
+		}
+		if t.sideErr != "" {
+			components.Error(c, theme, "side-error", t.sideErr)
 			return
 		}
 		if !t.resultReady {
@@ -416,26 +489,12 @@ func (t *Tab) viewResult(c *ui.Context, theme *ui.Theme) {
 			})
 			return
 		}
-		if t.state == nil {
-			return
-		}
-		// What a format could not read, above the result it left alone.
-		if t.formatErr != nil {
-			ui.Row(c.Key("format-error")).Shrink(0).Padding(3, 10).Children(func() {
-				ui.Text(c, l10n.Tf("diff.invalidFormat", map[string]any{"format": formatLabel(t.format), "error": firstLine(t.formatErr.Error())})).
-					FontSize(11).TextColor(theme.TextMuted).SingleLine()
-			})
-		}
-		ui.Column(c.Key("viewer")).Fill().Children(func() {
-			t.state.Layout = t.layout
-			uieditor.DiffView(c.Key("view"), t.state).Fill()
-		})
 	})
 }
 
-// viewLoading builds what shows while the comparison is made: a spinner
-// and what it is doing, over the result's place rather than in it, so that
-// the layout does not jump when the result comes.
+// viewLoading builds what shows while the first comparison is made: a
+// spinner and what it is doing, over the result's place rather than in it,
+// so that the layout does not jump when the result comes.
 func (t *Tab) viewLoading(c *ui.Context, theme *ui.Theme) {
 	ui.Column(c.Key("loading")).Grow(1).Center().Gap(8).Children(func() {
 		ui.Spinner(c.Key("spinner")).Label(l10n.T("diff.comparing"))
@@ -443,73 +502,225 @@ func (t *Tab) viewLoading(c *ui.Context, theme *ui.Theme) {
 	})
 }
 
-// advance makes the comparison asked for: the loader shows in the frame
-// that asks for it, and the result in the one after, so that the person
-// sees it working rather than the window stopping and a result appearing.
+// viewUpdating shows that a newer comparison is running without hiding the
+// previous one.
+func (t *Tab) viewUpdating(c *ui.Context, theme *ui.Theme) {
+	ui.Row(c.Key("updating")).Shrink(0).Padding(4, 10).Gap(8).
+		AlignItems(ui.Center).Background(uitheme.SurfaceLow(theme)).Children(func() {
+		ui.Spinner(c.Key("spinner")).Label(l10n.T("diff.updating"))
+		ui.Text(c, l10n.T("diff.updating")).FontSize(11).TextColor(theme.TextMuted)
+	})
+}
+
+// advance starts the comparison asked for. Reading, normalizing and
+// preparing the texts happen on a goroutine; the previous result stays
+// visible until the new one lands.
 func (t *Tab) advance() {
 	if !t.run {
 		return
 	}
-	if !t.running {
-		t.running = true
+	t.startCompare()
+}
+
+// compareInput is one side's source after the UI thread captured what it
+// cannot read elsewhere: typed text, or a tab's current text. A file is
+// read by the background task.
+type compareInput struct {
+	text     string
+	path     string
+	fromFile bool
+}
+
+// compareResult is what a background comparison returns to the UI thread.
+type compareResult struct {
+	oldText, newText string
+	oldBuf, newBuf   *uieditor.Buffer
+	formatErr        error
+	noChange         bool
+	sideErr          string
+	canceled         bool
+}
+
+// startCompare snapshots the inputs and settings on the UI thread and runs
+// reading, formatting and buffer preparation on a goroutine of its own.
+func (t *Tab) startCompare() {
+	t.run = false
+	if !t.sidesFilled() {
+		t.cancelCompare()
 		return
 	}
-	// One frame of loader is enough to see it: the comparison is made in
-	// the frame after the one that asked for it.
-	t.running = false
-	t.run = false
-	t.resultReady = true
+	oldIn, oldErr := t.snapshotInput(&t.old)
+	newIn, newErr := t.snapshotInput(&t.new)
+	sideErr := oldErr
+	if sideErr == "" {
+		sideErr = newErr
+	}
+	generation := t.compareGen + 1
+	t.compareGen = generation
+	if t.taskCancel != nil {
+		t.taskCancel()
+	}
+	base := t.ctx
+	if base == nil {
+		base = context.Background()
+	}
+	ctx, cancel := context.WithCancel(base)
+	t.taskCancel = cancel
 	if t.old.IsOpen() || t.new.IsOpen() {
 		t.old.Collapse()
 		t.new.Collapse()
 	}
-	t.compare()
-}
-
-// compare reads the two texts, in the format, and hands them to the viewer.
-func (t *Tab) compare() {
-	if !t.sidesFilled() {
+	if sideErr != "" {
+		t.sideErr = sideErr
+		t.formatErr = nil
+		t.resultReady = true
+		t.running = false
+		t.taskCancel = nil
+		cancel()
 		return
 	}
-	oldText, oldErr := t.old.Resolve(t.readTab, t.readFile)
-	newText, newErr := t.new.Resolve(t.readTab, t.readFile)
-	if oldErr != "" || newErr != "" {
-		return
-	}
-	t.formatErr = nil
-	normOld, errOld := t.format.Normalize(oldText, t.jsonOpts)
-	normNew, errNew := t.format.Normalize(newText, t.jsonOpts)
-	switch {
-	case errOld != nil:
-		t.formatErr = errOld
-		normOld = oldText
-	case errNew != nil:
-		t.formatErr = errNew
-		normNew = newText
-	}
-	t.comparedOld, t.comparedNew = normOld, normNew
-	t.noChange = normOld == normNew
-	t.showTexts(normOld, normNew)
+	t.sideErr = ""
+	t.running = true
+	format, opts := t.format, t.jsonOpts
+	readFile := t.readFile
+	go func() {
+		result := compareResult{}
+		if ctx.Err() != nil {
+			result.canceled = true
+		} else {
+			oldText, oldReadErr := oldIn.resolve(readFile)
+			newText, newReadErr := newIn.resolve(readFile)
+			switch {
+			case oldReadErr != "":
+				result.sideErr = oldReadErr
+			case newReadErr != "":
+				result.sideErr = newReadErr
+			case ctx.Err() != nil:
+				result.canceled = true
+			default:
+				normOld, errOld := format.Normalize(oldText, opts)
+				if ctx.Err() != nil {
+					result.canceled = true
+					break
+				}
+				normNew, errNew := format.Normalize(newText, opts)
+				if ctx.Err() != nil {
+					result.canceled = true
+					break
+				}
+				switch {
+				case errOld != nil:
+					result.formatErr = errOld
+					normOld = oldText
+				case errNew != nil:
+					result.formatErr = errNew
+					normNew = newText
+				}
+				result.oldText, result.newText = normOld, normNew
+				result.oldBuf, result.newBuf = uieditor.NewBuffer(normOld), uieditor.NewBuffer(normNew)
+				result.noChange = normOld == normNew
+			}
+		}
+		t.dispatch(func() { t.finishCompare(generation, result) })
+	}()
 }
 
-// showTexts hands the texts to the viewer, making it the first time.
-func (t *Tab) showTexts(oldText, newText string) {
+// snapshotInput captures the part of a side the background task cannot
+// read for itself.
+func (t *Tab) snapshotInput(s *side.Side) (compareInput, string) {
+	switch s.Source {
+	case side.FromTab:
+		if s.Tab == 0 {
+			return compareInput{}, l10n.T("side.noTabChosen")
+		}
+		if t.readTab == nil {
+			return compareInput{}, l10n.Tf("side.tabClosed", map[string]any{"tab": tabLabel(s)})
+		}
+		text, ok := t.readTab(s.Tab)
+		if !ok {
+			return compareInput{}, l10n.Tf("side.tabClosed", map[string]any{"tab": tabLabel(s)})
+		}
+		return compareInput{text: text}, ""
+	case side.FromFile:
+		if s.Path == "" {
+			return compareInput{}, l10n.T("side.noFileChosen")
+		}
+		return compareInput{path: s.Path, fromFile: true}, ""
+	default:
+		return compareInput{text: s.Text}, ""
+	}
+}
+
+func tabLabel(s *side.Side) string {
+	if s.TabLabel != "" {
+		return s.TabLabel
+	}
+	return fmt.Sprintf("#%d", s.Tab)
+}
+
+func (in compareInput) resolve(readFile func(string) (string, error)) (string, string) {
+	if !in.fromFile {
+		return in.text, ""
+	}
+	if readFile == nil {
+		return "", l10n.T("side.noFileChosen")
+	}
+	text, err := readFile(in.path)
+	if err != nil {
+		return "", err.Error()
+	}
+	return text, ""
+}
+
+// finishCompare applies a background result on the UI thread unless a newer
+// request, cancellation or closing the tab made it obsolete.
+func (t *Tab) finishCompare(generation uint64, result compareResult) {
+	if t.closed || generation != t.compareGen {
+		return
+	}
+	t.running = false
+	t.run = false
+	t.taskCancel = nil
+	if result.canceled {
+		return
+	}
+	t.sideErr = result.sideErr
+	t.resultReady = true
+	if result.sideErr != "" {
+		return
+	}
+	t.formatErr = result.formatErr
+	t.noChange = result.noChange
+	t.comparedOld, t.comparedNew = result.oldText, result.newText
+	t.showBuffers(result.oldBuf, result.newBuf)
+}
+
+// cancelCompare cancels the comparison in flight and ignores its result,
+// leaving any earlier result available.
+func (t *Tab) cancelCompare() {
+	if t.taskCancel != nil {
+		t.taskCancel()
+		t.taskCancel = nil
+	}
+	t.compareGen++
+	t.running = false
+	t.run = false
+}
+
+// showBuffers hands the prepared texts to the viewer, making it the first
+// time.
+func (t *Tab) showBuffers(oldBuf, newBuf *uieditor.Buffer) {
 	if t.state == nil {
 		t.state = &uieditor.DiffState{Layout: t.layout}
 	}
-	// The buffers are made once and edited after: the viewer follows the
-	// edits of a buffer it knows, and a fresh one would leave it holding
-	// the lines of the one before.
-	if t.state.Old == nil {
-		t.state.Old = uieditor.NewBuffer(oldText)
-	} else if cur := t.state.Old.String(); cur != oldText {
-		t.state.Old.Edit(uieditor.Edit{Start: 0, End: len(cur), Text: oldText})
+	if oldBuf == nil {
+		oldBuf = uieditor.NewBuffer("")
 	}
-	if t.state.New == nil {
-		t.state.New = uieditor.NewBuffer(newText)
-	} else if cur := t.state.New.String(); cur != newText {
-		t.state.New.Edit(uieditor.Edit{Start: 0, End: len(cur), Text: newText})
+	if newBuf == nil {
+		newBuf = uieditor.NewBuffer("")
 	}
+	t.state.Old = oldBuf
+	t.state.New = newBuf
 }
 
 // editorOpen reports whether a side is being typed into, which opens the
@@ -519,13 +730,32 @@ func (t *Tab) editorOpen() bool { return t.old.IsOpen() || t.new.IsOpen() }
 // viewEditorDialog builds the dialog that edits a side, over the window.
 func (t *Tab) viewEditorDialog(c *ui.Context, theme *ui.Theme) {
 	if !t.editorOpen() {
+		t.editSide = nil
+		t.editDraft = ""
+		t.editDraftOK = false
 		return
 	}
-	// The side the person pressed Edit on is the one open: both are
-	// opened as a tab starts, so the first closed one is the one to edit.
+	// The side the person pressed Edit on is the one open.
 	editing := &t.new
 	if t.old.IsOpen() {
 		editing = &t.old
+	}
+	// Keep the text the dialog opened with, so Cancel and Escape restore
+	// it rather than leaving the edits made during the dialog behind.
+	if t.editSide != editing {
+		t.editSide = editing
+		t.editDraft, t.editDraftOK = editing.SnapshotText()
+	}
+	canceled := false
+	cancel := func() {
+		if canceled {
+			return
+		}
+		canceled = true
+		editing.RestoreText(t.editDraft, t.editDraftOK)
+		t.editSide = nil
+		t.editDraft = ""
+		t.editDraftOK = false
 	}
 	open := true
 	ui.DialogBase(c.Key("editor-dialog"), &open, func(backdrop, panel ui.Element) {
@@ -547,18 +777,22 @@ func (t *Tab) viewEditorDialog(c *ui.Context, theme *ui.Theme) {
 			})
 			components.DialogActions(c, func() {
 				if ui.Button(c.Key("dialog-cancel"), l10n.T("action.cancel")).Clicked() {
-					editing.Collapse()
+					cancel()
+					open = false
 				}
 				if ui.PrimaryButton(c.Key("dialog-done"), l10n.T("action.done")).Clicked() {
 					editing.Collapse()
+					t.editSide = nil
+					t.editDraft = ""
+					t.editDraftOK = false
 					t.compareAgain()
 				}
 			})
 		})
 	})
 	if !open {
-		// Escape or a press outside closed it: the side keeps its text.
-		editing.Collapse()
+		// Escape or a press outside cancels the edit, as Cancel does.
+		cancel()
 	}
 }
 
@@ -573,22 +807,13 @@ func sideLetter(s *side.Side) string {
 // sidesFilled reports whether both sides hold something to compare.
 func (t *Tab) sidesFilled() bool { return t.old.Filled() && t.new.Filled() }
 
-// otherTabTitles returns the titles of the tabs a side may read.
-func (t *Tab) otherTabTitles() []string {
-	out := make([]string, 0, 8)
+// otherTabOptions returns the tabs that hold text, labelled distinctly so
+// that same-named tabs remain separate choices.
+func (t *Tab) otherTabOptions() []side.TabOption {
 	if t.tabsFn == nil {
-		return out
+		return nil
 	}
-	for _, tab := range t.tabsFn() {
-		if tab == workspace.Tab(t) {
-			continue
-		}
-		if _, ok := tab.(*Tab); ok {
-			continue
-		}
-		out = append(out, tab.Title())
-	}
-	return out
+	return side.TabOptions(t.tabsFn())
 }
 
 // firstLine returns the first line of s, which is what a bar has room for.
@@ -616,7 +841,7 @@ func (t *Tab) viewPaste(c *ui.Context) {
 		ui.Text(c, l10n.T("diff.pasteBody")).
 			Shrink(0).FontSize(11).TextColor(theme.TextMuted)
 		if t.pasteErr != "" {
-			ui.Text(c, l10n.T(t.pasteErr)).Shrink(0).FontSize(11).TextColor(theme.TextMuted)
+			components.Error(c, theme, "paste-error", l10n.T(t.pasteErr))
 		}
 		ui.Row(c.Key("paste-actions")).Shrink(0).Gap(8).Children(func() {
 			ui.Box(c).Grow(1)

@@ -325,7 +325,7 @@ func (d *diagramBlock) view(c *ui.Context, block *markdown.CodeBlockView, style 
 		})
 	case result.err != nil:
 		ui.Column(c.Key("error")).Shrink(0).Padding(6, 10).Gap(6).Children(func() {
-			ui.Text(c, result.err.Error()).FontSize(11).TextColor(t.TextMuted).Wrap()
+			ui.Text(c, result.err.Error()).FontSize(uitheme.TextSmall).TextColor(t.Danger).Wrap()
 			button := ui.Button(c.Key("retry"), l10n.T("command.run.title"))
 			if button.Clicked() {
 				run()
@@ -334,7 +334,7 @@ func (d *diagramBlock) view(c *ui.Context, block *markdown.CodeBlockView, style 
 	default:
 		src := result.decoded()
 		if src == nil {
-			ui.Text(c, l10n.Tf("picture.decodeFailed", map[string]any{"error": "invalid image"})).FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, l10n.Tf("picture.decodeFailed", map[string]any{"error": "invalid image"})).FontSize(uitheme.TextSmall).TextColor(t.Danger)
 			return
 		}
 		ui.Row(c.Key("picture")).Shrink(0).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Children(func() {

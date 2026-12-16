@@ -61,8 +61,8 @@ type Tab interface {
 	// View builds the tab's page from its state.
 	View(c *ui.Context)
 	// Close releases what the tab holds: it cancels the requests it
-	// started and flushes what it must. The workspace forgets the tab
-	// whatever Close returns, and Close is never called twice.
+	// started and frees resources. The workspace forgets the tab only when
+	// Close returns nil; a failed Close leaves the tab open for retry.
 	Close() error
 }
 

@@ -199,6 +199,7 @@ func TestEmptyViewOffersWorkingNewTabAction(t *testing.T) {
 	a.tools.Bind(a.ws.Registry(), factories)
 	t.Cleanup(func() { _ = a.ws.CloseAll() })
 	a.bar = workspace.NewBarState()
+	a.defaultTool = tool.Diff // The empty state must not repeat the last tool.
 	tester := ui.NewTester(func(c *ui.Context) {
 		c.DisableAnimations()
 		a.emptyView(c)
@@ -209,5 +210,8 @@ func TestEmptyViewOffersWorkingNewTabAction(t *testing.T) {
 	}
 	if a.ws.Len() != 1 {
 		t.Fatalf("new tab opened %d tabs, want 1", a.ws.Len())
+	}
+	if _, ok := a.ws.Current().(*editorTool.Tab); !ok {
+		t.Fatalf("empty state opened %T, want a plain editor", a.ws.Current())
 	}
 }

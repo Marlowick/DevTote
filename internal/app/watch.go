@@ -137,7 +137,8 @@ func (a *App) openCompareWithDisk(e *editorTool.Tab, path string) {
 	}
 	a.bindDiff(d)
 	old := d.Old()
-	old.Source, old.Text = side.FromText, e.Text()
+	old.Source = side.FromText
+	old.SetCollapsed(e.Text())
 	nw := d.New()
 	nw.Source, nw.Path, nw.Text = side.FromFile, path, ""
 	a.defaultTool = diffTool

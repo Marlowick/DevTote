@@ -1,7 +1,9 @@
 package app
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +13,80 @@ import (
 	"github.com/Marlowick/DevTote/internal/tools/diff"
 	editorTool "github.com/Marlowick/DevTote/internal/tools/editor"
 )
+
+func TestDiffReadsCommonLargeFileSizes(t *testing.T) {
+	dir := t.TempDir()
+	for _, size := range []int{1 << 20, 8 << 20, 32 << 20} {
+		path := filepath.Join(dir, fmt.Sprintf("%d.txt", size))
+		if err := os.WriteFile(path, bytes.Repeat([]byte{'a'}, size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		text, err := readTextFile(path)
+		if err != nil {
+			t.Fatalf("%d-byte file: %v", size, err)
+		}
+		if len(text) != size {
+			t.Fatalf("%d-byte file read as %d bytes", size, len(text))
+		}
+	}
+}
+
+func TestDiffSeedsDuplicateTitlesFromTheShownTabByID(t *testing.T) {
+	a, factories := commandTestApp(t, "en")
+	a.tools.Bind(a.ws.Registry(), factories)
+	t.Cleanup(func() { _ = a.ws.CloseAll() })
+
+	firstDir, secondDir := t.TempDir(), t.TempDir()
+	first := filepath.Join(firstDir, "same.txt")
+	second := filepath.Join(secondDir, "same.txt")
+	if err := os.WriteFile(first, []byte("first\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(second, []byte("second\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !a.openPathQuietly(first, string(editorTool.Plain)) {
+		t.Fatal("first file did not open")
+	}
+	firstTab := a.ws.Current()
+	if !a.openPathQuietly(second, string(editorTool.Plain)) {
+		t.Fatal("second file did not open")
+	}
+	secondTab := a.ws.Current()
+	if firstTab.Title() != secondTab.Title() {
+		t.Fatalf("test setup titles differ: %q vs %q", firstTab.Title(), secondTab.Title())
+	}
+	if got := a.diffSeedText(); got != "second\n" {
+		t.Fatalf("diff seed = %q, want the shown tab's text", got)
+	}
+
+	a.chooseTabToCompare()
+	if len(a.tabItems) != 1 {
+		t.Fatalf("compare choices = %+v, want only the other tab", a.tabItems)
+	}
+	option := side.TabOptions(a.ws.Tabs())
+	if len(option) != 2 || option[0].Label == option[1].Label {
+		t.Fatalf("tab options are not distinct: %+v", option)
+	}
+	id := a.tabIDs[a.tabItems[0].ID]
+	if id != firstTab.ID() {
+		t.Fatalf("compare choice ID = %d, want %d", id, firstTab.ID())
+	}
+	a.compareWithTab(id)
+	d, ok := a.ws.Current().(*diff.Tab)
+	if !ok {
+		t.Fatal("compare with tab did not open a diff")
+	}
+	if d.Old().Text != "second\n" {
+		t.Fatalf("diff old text = %q, want current tab text", d.Old().Text)
+	}
+	if d.New().Source != side.FromTab || d.New().Tab != firstTab.ID() {
+		t.Fatalf("diff new side = source %v tab %d, want tab %d", d.New().Source, d.New().Tab, firstTab.ID())
+	}
+	if got, ok := a.textOfTabID(d.New().Tab); !ok || got != "first\n" {
+		t.Fatalf("resolved new side = %q (%v), want first tab", got, ok)
+	}
+}
 
 func TestDiffFileReadIsBoundedAndRejectsBinary(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "side.txt")

@@ -65,7 +65,8 @@ func (a *App) windowClosed() {
 }
 
 // hasUnsavedChanges reports whether closing the window needs a decision
-// from the user. Tabs such as the notebook flush themselves in Close.
+// from the user. Every tab that can hold unsaved work implements Saver,
+// including the notebook whose Save writes all changed notes.
 func (a *App) hasUnsavedChanges() bool {
 	for _, tab := range a.ws.Tabs() {
 		if saver, ok := tab.(workspace.Saver); ok && saver.Dirty() {

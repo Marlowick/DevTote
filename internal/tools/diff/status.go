@@ -49,6 +49,7 @@ func (t *Tab) StatusItems() []workspace.StatusItem {
 			Run: func() {
 				t.old, t.new = t.new, t.old
 				t.comparedOld, t.comparedNew = "", ""
+				t.run = true
 			},
 		})
 	}

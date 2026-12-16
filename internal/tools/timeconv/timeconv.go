@@ -143,7 +143,9 @@ func (t *Tab) viewForms(c *ui.Context, theme *ui.Theme, forms []convert.TimeForm
 		for _, f := range forms {
 			name, value := localizedForm(f, now, moment)
 			row := ui.Row(c.Key("form-"+f.Name)).Shrink(0).FillWidth().
-				Padding(6, 10).Radius(uitheme.RadiusSmall).Gap(12).AlignItems(ui.Center)
+				Padding(6, 10).Radius(uitheme.RadiusSmall).Gap(12).AlignItems(ui.Center).
+				Focusable().Role(ui.RoleButton).Cursor(ui.CursorPointer).
+				Label(name + ": " + value).Tooltip(l10n.T("time.copyHint"))
 			row.Children(func() {
 				ui.Text(c, name).FontSize(11).TextColor(theme.TextMuted).Width(110)
 				ui.Text(c, value).FontSize(13).Selectable().Grow(1)

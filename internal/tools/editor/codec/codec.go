@@ -46,8 +46,15 @@ func (s *State) View(c *ui.Context, document string) {
 				s.decode = mode == 1
 			}
 			ui.Text(c, l10n.T("codec.urlSafe")).FontSize(11).TextColor(t.TextMuted)
+			hint := l10n.T("codec.urlSafeHint")
+			if s.decode {
+				// Decoding accepts both alphabets, so the choice only
+				// affects encoding; disable it rather than offering a
+				// control that does nothing.
+				hint = l10n.T("codec.urlSafeDecodeHint")
+			}
 			ui.Checkbox(c.Key("urlsafe"), &s.urlSafe, "").
-				Label(l10n.T("codec.urlSafeHint"))
+				Label(hint).Tooltip(hint).Disabled(s.decode)
 			ui.Box(c).Grow(1)
 		})
 		s.refresh(document)

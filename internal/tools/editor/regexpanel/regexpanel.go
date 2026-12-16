@@ -273,9 +273,11 @@ func (s *State) viewQuery(c *ui.Context, theme *ui.Theme, document string) {
 			}
 		})
 
-		run := ui.PrimaryButton(c.Key("run"), l10n.T("command.run.title")).Height(28)
-		run.Label(l10n.T("regex.runHint"))
-		if run.Clicked() {
+		// Results update with every edit; the button's job is to keep
+		// this pattern in the history used by the app.
+		remember := ui.PrimaryButton(c.Key("run"), l10n.T("regex.remember")).Height(28)
+		remember.Label(l10n.T("regex.rememberHint"))
+		if remember.Clicked() {
 			s.run(document, true)
 		}
 	})
@@ -603,7 +605,7 @@ var (
 // the room that two side-by-side buttons used to take.
 func (s *State) sortStack(c *ui.Context, theme *ui.Theme, column string,
 	ascOrder, descOrder regexmatch.Sort, asc, desc bool) {
-	stack := ui.Column(c.Key("sort-" + column)).Shrink(0).Width(16).Gap(0).AlignItems(ui.Center)
+	stack := ui.Column(c.Key("sort-" + column)).Shrink(0).Width(24).Gap(0).AlignItems(ui.Center)
 	stack.Children(func() {
 		s.sortArrow(c, theme, "sort-"+column+"-asc", sortUpIcon, asc,
 			l10n.T("regex.sort."+column+"Asc"), func() { s.setSort(ascOrder) })
@@ -615,8 +617,9 @@ func (s *State) sortStack(c *ui.Context, theme *ui.Theme, column string,
 // sortArrow builds one half of the vertical sort control, marked when it is
 // the direction in use.
 func (s *State) sortArrow(c *ui.Context, theme *ui.Theme, key string, icon *ui.SVG, active bool, label string, run func()) {
-	b := ui.Box(c.Key(key)).Size(18, 11).Center().Radius(2).
-		Focusable().Role(ui.RoleButton).Label(label).Tooltip(label)
+	b := ui.Box(c.Key(key)).Size(24, 16).Center().Radius(2).
+		Focusable().Role(ui.RoleButton).Label(label).Tooltip(label).
+		Cursor(ui.CursorPointer)
 	b.TextColor(theme.TextMuted)
 	if active {
 		b.TextColor(theme.Text)

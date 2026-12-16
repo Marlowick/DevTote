@@ -200,7 +200,7 @@ func (s *State) viewPicture(c *ui.Context, theme *ui.Theme, running bool) {
 	default:
 		src, err := s.decoded()
 		if err != nil {
-			components.ErrorTitled(c, theme, "bad", l10n.T("picture.failedTitle"), l10n.Tf("picture.decodeFailed", map[string]any{"error": err.Error()}))
+			components.Error(c, theme, "bad", l10n.Tf("picture.decodeFailed", map[string]any{"error": err.Error()}))
 			return
 		}
 		scroll := ui.Scroll(c.Key("picture-scroll")).Grow(1).FillWidth()
@@ -213,10 +213,11 @@ func (s *State) viewPicture(c *ui.Context, theme *ui.Theme, running bool) {
 		}
 		scroll.Children(func() {
 			ui.Column(c.Key("picture-pad")).FillWidth().Padding(12).Children(func() {
-				// A press opens the picture large, which is how a code is
-				// read off the screen and a diagram is studied.
+				// A press or Enter opens the picture large, which is how a
+				// code is read off the screen and a diagram is studied.
 				img := sized(c.Key("img"), src, s.Zoom())
-				img.Label(l10n.T("picture.label"))
+				img.Focusable().Role(ui.RoleButton).Cursor(ui.CursorPointer).
+					Label(l10n.T("picture.label")).Tooltip(l10n.T("picture.openHint"))
 				if img.Clicked() {
 					s.open = true
 				}

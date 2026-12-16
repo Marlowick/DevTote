@@ -62,6 +62,51 @@ func TestPerformLimitsResponseHeaders(t *testing.T) {
 	}
 }
 
+func TestCancelRequestStopsTheInFlightRequest(t *testing.T) {
+	started := make(chan struct{})
+	stopped := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-r.Context().Done():
+		case <-time.After(3 * time.Second):
+		}
+		close(stopped)
+	}))
+	defer server.Close()
+
+	var s State
+	s.SetText("curl '" + server.URL + "'")
+	queued := make(chan func(), 2)
+	s.sendContext(context.Background(), func(fn func()) { queued <- fn })
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("request did not start")
+	}
+	if !s.running {
+		t.Fatal("request was not running")
+	}
+	s.cancelRequest()
+	if s.running {
+		t.Fatal("cancel left the request marked running")
+	}
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("canceling did not stop the server request")
+	}
+	select {
+	case fn := <-queued:
+		fn()
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancelled request did not return")
+	}
+	if s.sent != nil || s.running {
+		t.Fatalf("cancelled request result was applied: sent=%v running=%v", s.sent != nil, s.running)
+	}
+}
+
 func TestPerformHonorsCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

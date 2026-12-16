@@ -748,16 +748,8 @@ func (a *App) saveNotebook() {
 	if nb == nil {
 		return
 	}
-	for _, e := range nb.Editors() {
-		var err error
-		if e.IsNew() {
-			err = e.SaveNew()
-		} else {
-			err = e.Save()
-		}
-		if err != nil {
-			a.toastError(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
-		}
+	if err := nb.Save(); err != nil {
+		a.toastError(l10n.Tf("file.saveFailed", map[string]any{"error": err.Error()}))
 	}
 	a.refreshNotes()
 	nb.FinishNewNotes()

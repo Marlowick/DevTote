@@ -787,10 +787,10 @@ func (e *Editor) viewHeader(c *ui.Context, t *ui.Theme, focused bool) {
 			ui.Text(c, l10n.T("notes.unsaved")).FontSize(uitheme.TextCaption).TextColor(t.TextMuted)
 		}
 		if e.err != nil {
-			ui.Text(c, l10n.Tf("notes.saveFailed", map[string]any{"error": e.err.Error()})).FontSize(uitheme.TextCaption).TextColor(t.TextMuted)
+			ui.Text(c, l10n.Tf("notes.saveFailed", map[string]any{"error": e.err.Error()})).FontSize(uitheme.TextCaption).TextColor(t.Danger)
 		}
 		if e.pasteErr != nil {
-			ui.Text(c, l10n.Tf("notes.pasteFailed", map[string]any{"error": e.pasteErr.Error()})).FontSize(uitheme.TextCaption).TextColor(t.TextMuted)
+			ui.Text(c, l10n.Tf("notes.pasteFailed", map[string]any{"error": e.pasteErr.Error()})).FontSize(uitheme.TextCaption).TextColor(t.Danger)
 		}
 		ui.Box(c).Grow(1)
 		if !focused {

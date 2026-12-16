@@ -1053,29 +1053,58 @@ func clamp01(f float32) float32 {
 	return f
 }
 
-// Close implements workspace.Tab: a note with unsaved changes is saved, so
-// that closing the notebook loses nothing.
-func (n *Notebook) Close() error {
-	var first error
-	for _, e := range n.Editors() {
+// Save implements workspace.Saver: it writes every note with unsaved
+// changes, including a new note the person finished, and reports the first
+// failures together. Saving is the explicit step of the close flow, never a
+// side effect of tab cleanup.
+func (n *Notebook) Save() error {
+	editors := n.Editors()
+	var errs []error
+	for i, e := range editors {
+		wasNew := e.IsNew()
+		if !wasNew && !e.Dirty() {
+			continue
+		}
 		var err error
-		if e.IsNew() {
+		if wasNew {
 			err = e.SaveNew()
 		} else {
 			err = e.Save()
 		}
-		if err != nil && first == nil {
-			first = err
+		if err != nil {
+			errs = append(errs, err)
+			continue
 		}
-		e.close()
+		if wasNew {
+			e.setNew(false)
+			if !e.Preview() {
+				e.Toggle()
+			}
+			n.reveal(i)
+		}
 	}
-	return first
+	return errors.Join(errs...)
 }
 
-// Dirty reports whether any note in the notebook has unsaved changes.
+// Location implements workspace.Saver: a notebook is a collection of notes
+// rather than one file, so it has no single destination path.
+func (n *Notebook) Location() string { return "" }
+
+// Close implements workspace.Tab: it releases the renderers and background
+// work each card holds. Saving belongs to Save and the close confirmation
+// flow, so closing never silently writes or creates notes.
+func (n *Notebook) Close() error {
+	for _, e := range n.Editors() {
+		e.close()
+	}
+	return nil
+}
+
+// Dirty reports whether any note in the notebook has unsaved changes,
+// including a new note whose first save has not happened yet.
 func (n *Notebook) Dirty() bool {
 	for _, e := range n.Editors() {
-		if e.Dirty() {
+		if e.Dirty() || e.IsNew() {
 			return true
 		}
 	}

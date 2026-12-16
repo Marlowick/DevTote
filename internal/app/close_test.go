@@ -151,9 +151,9 @@ func TestCloseFailuresAbortWithoutDiscardingOtherWork(t *testing.T) {
 		done := closeCompletion(a)
 		a.closeAll()
 		waitClose(t, done)
-		// Workspace.Close forgets a tab even when its cleanup reports an error;
-		// the rest of the close-all flow must nevertheless stop.
-		if first.closes.Load() != 1 || second.closes.Load() != 0 || a.ws.Len() != 1 {
+		// A failed close keeps the tab in the workspace so the person can
+		// retry, and the rest of the close-all flow stops.
+		if first.closes.Load() != 1 || second.closes.Load() != 0 || a.ws.Len() != 2 {
 			t.Fatalf("closes = %d/%d, remaining = %d", first.closes.Load(), second.closes.Load(), a.ws.Len())
 		}
 	})

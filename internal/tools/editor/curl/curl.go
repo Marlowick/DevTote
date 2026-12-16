@@ -31,8 +31,11 @@ type State struct {
 
 	// page is the answer's tab: the raw response, or its JSON.
 	page int
-	// running says a request is in flight.
-	running bool
+	// running says a request is in flight, requestSeq identifies the
+	// current request and cancel stops it.
+	running    bool
+	requestSeq int
+	cancel     context.CancelFunc
 	// sent is what was asked for, kept while the answer is read.
 	sent *sent
 	// view is the editor the answer shows in, kept across frames: the raw
@@ -166,6 +169,13 @@ func (s *State) viewRequest(ctx context.Context, c *ui.Context, t *ui.Theme, rel
 			if run.Clicked() && !s.running {
 				s.sendContext(ctx, reload)
 			}
+			if s.running {
+				cancel := ui.Button(c.Key("cancel-request"), l10n.T("curl.cancel")).Height(24)
+				cancel.Label(l10n.T("curl.cancelHint"))
+				if cancel.Clicked() {
+					s.cancelRequest()
+				}
+			}
 		})
 		// A long header or URL wraps within the request card. Cap the code
 		// so that the response still has room to be read, and let the code
@@ -211,15 +221,39 @@ const (
 	maxResponseHeader = 1 << 20
 )
 
-// sendContext makes the explicitly requested network call on a goroutine.
+// sendContext makes the explicitly requested network call on a goroutine,
+// with a cancel function kept for this request alone.
 func (s *State) sendContext(ctx context.Context, reload func(func())) {
 	req := s.req
+	if s.cancel != nil {
+		s.cancel()
+	}
+	requestCtx, cancel := context.WithCancel(ctx)
+	s.requestSeq++
+	seq := s.requestSeq
 	s.running = true
+	s.cancel = cancel
+	if reload == nil {
+		reload = func(fn func()) { fn() }
+	}
 	started := time.Now()
 	go func() {
-		out := perform(ctx, req)
-		reload(func() { s.finish(out, started) })
+		out := perform(requestCtx, req)
+		reload(func() { s.finish(seq, out, started) })
 	}()
+}
+
+// cancelRequest stops the request in flight; its late answer is ignored.
+func (s *State) cancelRequest() {
+	if !s.running {
+		return
+	}
+	s.requestSeq++
+	if s.cancel != nil {
+		s.cancel()
+		s.cancel = nil
+	}
+	s.running = false
 }
 
 // perform executes one request and retains a bounded response. Redirects use
@@ -265,10 +299,15 @@ func perform(ctx context.Context, req convert.Request) *sent {
 	return out
 }
 
-// finish takes the answer, on the UI thread.
-func (s *State) finish(out *sent, started time.Time) {
+// finish takes the answer, on the UI thread, unless a newer request or a
+// cancellation replaced it.
+func (s *State) finish(seq int, out *sent, started time.Time) {
+	if seq != s.requestSeq {
+		return
+	}
 	out.took = time.Since(started).Round(time.Millisecond)
 	s.running = false
+	s.cancel = nil
 	s.sent = out
 	s.page = 0
 }
@@ -289,7 +328,7 @@ func (s *State) viewAnswer(c *ui.Context, t *ui.Theme) {
 	}
 	out := s.sent
 	if out.err != nil {
-		ui.Text(c, out.err.Error()).FontSize(11).TextColor(t.TextMuted).Wrap()
+		components.ErrorTitled(c, t, "answer-error", l10n.T("curl.requestFailed"), out.err.Error())
 		return
 	}
 
@@ -307,7 +346,16 @@ func (s *State) viewAnswer(c *ui.Context, t *ui.Theme) {
 	card.Children(func() {
 		panelHeader(c, "answer-head", t, func() {
 			ui.Segmented(c.Key("page"), &s.page, l10n.T("curl.raw"), "JSON")
-			ui.Text(c, out.status).FontSize(11).Bold()
+			statusInk := t.Text
+			switch {
+			case strings.HasPrefix(out.status, "2"):
+				statusInk = t.Success
+			case strings.HasPrefix(out.status, "4"):
+				statusInk = t.Warning
+			case strings.HasPrefix(out.status, "5"):
+				statusInk = t.Danger
+			}
+			ui.Text(c, out.status).FontSize(11).Bold().TextColor(statusInk)
 			ui.Text(c, out.took.String()).FontSize(11).TextColor(t.TextMuted)
 			ui.Box(c).Grow(1)
 			if !invalidJSON && s.resultActions != nil {

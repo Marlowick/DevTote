@@ -72,7 +72,7 @@ func modifierName() string {
 // much. The keys are the app's own, bound with the window's shortcuts.
 func (a *App) zoomControl(c *ui.Context, theme *ui.Theme) {
 	ui.Row(c.Key("zoom")).Shrink(0).Gap(2).AlignItems(ui.Center).Children(func() {
-		out := ui.Box(c.Key("zoom-out")).Size(20, 20).Center().Radius(uitheme.RadiusSmall).
+		out := ui.Box(c.Key("zoom-out")).Size(28, 24).Center().Radius(uitheme.RadiusSmall).
 			Focusable().Role(ui.RoleButton).Label(l10n.Tf("status.zoomOut", map[string]any{"mod": modifierName()})).
 			Tooltip(l10n.Tf("status.zoomOut", map[string]any{"mod": modifierName()})).
 			Cursor(ui.CursorPointer)
@@ -88,7 +88,7 @@ func (a *App) zoomControl(c *ui.Context, theme *ui.Theme) {
 		}
 		ui.Textf(c, "%d%%", int(a.zoom()*100+0.5)).FontSize(uitheme.TextSmall).
 			TextColor(theme.TextMuted)
-		in := ui.Box(c.Key("zoom-in")).Size(20, 20).Center().Radius(uitheme.RadiusSmall).
+		in := ui.Box(c.Key("zoom-in")).Size(28, 24).Center().Radius(uitheme.RadiusSmall).
 			Focusable().Role(ui.RoleButton).Label(l10n.Tf("status.zoomIn", map[string]any{"mod": modifierName()})).
 			Tooltip(l10n.Tf("status.zoomIn", map[string]any{"mod": modifierName()})).
 			Cursor(ui.CursorPointer)

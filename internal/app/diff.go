@@ -34,10 +34,11 @@ func (a *App) bindDiff(tab workspace.Tab) {
 	}
 	d.SetReader(
 		func() []workspace.Tab { return a.ws.Tabs() },
-		a.textOfTab,
+		a.textOfTabID,
 		readTextFile,
 	)
 	d.SetPicker(a.pickFileFor)
+	d.SetReload(a.reload)
 }
 
 // pickFileFor asks where a file is for a side of the diff, and puts the
@@ -62,29 +63,19 @@ func (a *App) pickFileFor(s *side.Side) {
 	}()
 }
 
-// textOfTab returns the text of the tab with title, and whether a tab with
-// it is open and holds text the tool can compare.
+// textOfTabID returns the text of the open tab with id, and whether it
+// still exists and holds text the tool can compare.
 //
 // Every tab that holds text answers: the editor's, the notebook's notes
 // joined, and a note open in the notebook. A diff does not read another
 // diff, whose text is the comparison rather than a document.
-func (a *App) textOfTab(title string) (string, bool) {
-	for _, tab := range a.ws.Tabs() {
-		if plainTitle(tab.Title()) != plainTitle(title) {
-			continue
-		}
-		// A comparison is not a document of its own; any tab that is a
-		// document answers through the interface, so this needs no list of
-		// the tools that exist.
-		return workspace.DocumentOf(tab)
+func (a *App) textOfTabID(id workspace.TabID) (string, bool) {
+	i := a.ws.Find(id)
+	if i < 0 {
+		return "", false
 	}
-	return "", false
+	return workspace.DocumentOf(a.ws.Tabs()[i])
 }
-
-// plainTitle returns a tab's title as a side reads it. Titles no longer carry
-// a mark of unsaved changes — the tab bar draws a dot instead — so this is
-// the title itself, kept as one place in case a mark comes back.
-func plainTitle(title string) string { return title }
 
 // diffSeedText returns the text of the tab shown, which a new comparison
 // starts with on its A side. A comparison does not seed from another
@@ -97,23 +88,29 @@ func (a *App) diffSeedText() string {
 	if _, ok := cur.(*diff.Tab); ok {
 		return ""
 	}
-	text, ok := a.textOfTab(cur.Title())
+	text, ok := workspace.DocumentOf(cur)
 	if !ok {
 		return ""
 	}
 	return text
 }
 
-// compareWithTab opens a comparison of the tab shown with another tab,
+// compareWithTab opens a comparison of the tab shown with the tab with id,
 // which the palette asks for: the quickest way to ask what changed between
 // two documents already open.
-func (a *App) compareWithTab(title string) {
-	text, ok := a.textOfTab(title)
-	if !ok {
+func (a *App) compareWithTab(id workspace.TabID) {
+	if _, ok := a.textOfTabID(id); !ok {
 		a.toast(l10n.T("diff.noText"))
 		return
 	}
-	current, currentOK := a.textOfTab(a.ws.Current().Title())
+	cur := a.ws.Current()
+	var current string
+	currentOK := false
+	if cur != nil {
+		if _, isDiff := cur.(*diff.Tab); !isDiff {
+			current, currentOK = workspace.DocumentOf(cur)
+		}
+	}
 	tab, err := a.ws.Open(diffTool)
 	if err != nil {
 		a.toastError(l10n.Tf("diff.cannotOpen", map[string]any{"error": err.Error()}))
@@ -126,13 +123,23 @@ func (a *App) compareWithTab(title string) {
 	a.bindDiff(d)
 	if currentOK {
 		old := d.Old()
-		old.Source, old.Text = 0, current
+		old.Source = side.FromText
+		old.SetCollapsed(current)
 	}
 	nw := d.New()
-	nw.Source, nw.Tab = 1, title
-	_ = text
+	nw.SetTab(id, a.tabLabel(id))
 	a.defaultTool = diffTool
 	a.draw()
+}
+
+// tabLabel returns the same distinct label the side picker shows for id.
+func (a *App) tabLabel(id workspace.TabID) string {
+	for _, opt := range side.TabOptions(a.ws.Tabs()) {
+		if opt.ID == id {
+			return opt.Label
+		}
+	}
+	return ""
 }
 
 // readTextFile reads a file as text, refusing one that is not: a diff of a
@@ -173,7 +180,7 @@ func (a *App) canCompare() bool {
 	if _, ok := cur.(*diff.Tab); ok {
 		return false
 	}
-	_, ok := a.textOfTab(cur.Title())
+	_, ok := workspace.DocumentOf(cur)
 	return ok
 }
 
@@ -184,27 +191,22 @@ func (a *App) chooseTabToCompare() {
 	if cur == nil {
 		return
 	}
-	items := make([]command.Item, 0, len(a.ws.Tabs()))
-	titles := make(map[string]string, len(a.ws.Tabs()))
-	for i, tab := range a.ws.Tabs() {
-		if tab == cur {
+	options := side.TabOptions(a.ws.Tabs())
+	items := make([]command.Item, 0, len(options))
+	ids := make(map[string]workspace.TabID, len(options))
+	for _, option := range options {
+		if cur != nil && option.ID == cur.ID() {
 			continue
 		}
-		if _, ok := tab.(*diff.Tab); ok {
-			continue
-		}
-		if _, ok := a.textOfTab(tab.Title()); !ok {
-			continue
-		}
-		id := "tab:" + itoa(i)
-		titles[id] = tab.Title()
-		items = append(items, command.Item{ID: id, Title: tab.Title()})
+		id := "tab:" + itoa(int(option.ID))
+		ids[id] = option.ID
+		items = append(items, command.Item{ID: id, Title: option.Label})
 	}
 	if len(items) == 0 {
 		a.toast(l10n.T("diff.noOtherText"))
 		return
 	}
-	a.tabItems, a.tabTitles = items, titles
+	a.tabItems, a.tabIDs = items, ids
 	a.tabPick = commandMenu{
 		Open:        true,
 		Label:       l10n.T("diff.compareWith"),
@@ -217,11 +219,11 @@ func (a *App) chooseTabToCompare() {
 // comparison it names.
 func (a *App) tabPickView(c *ui.Context) {
 	a.showCommandMenu(c, &a.tabPick, a.tabItems, func(id string) {
-		title, ok := a.tabTitles[id]
+		tabID, ok := a.tabIDs[id]
 		if !ok {
 			return
 		}
-		a.compareWithTab(title)
+		a.compareWithTab(tabID)
 	})
 }
 

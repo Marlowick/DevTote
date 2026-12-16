@@ -343,8 +343,9 @@ func tabItem(c *ui.Context, tabs ui.TabsParts, w *Workspace, s *BarState, i int,
 // clicked this frame.
 func closeButton(c *ui.Context, styles BarStyles, tab Tab, i int, in *BarInput, on bool) bool {
 	t := c.Theme()
-	b := ui.Box(c.Key("close")).Size(18, 18).Center().Radius(theme.RadiusSmall).
+	b := ui.Box(c.Key("close")).Size(28, 28).Center().Radius(theme.RadiusSmall).
 		Focusable().Role(ui.RoleButton).Label(l10n.Tf("panel.close", map[string]any{"panel": tab.Title()})).
+		Tooltip(l10n.Tf("panel.close", map[string]any{"panel": tab.Title()})).
 		Cursor(ui.CursorPointer)
 	b.TextColor(t.TextMuted)
 	b.Children(func() { ui.Text(c, styles.closeGlyph()).FontSize(theme.TextCaption) })

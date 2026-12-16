@@ -10,6 +10,8 @@
 package side
 
 import (
+	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -18,7 +20,46 @@ import (
 
 	"github.com/Marlowick/DevTote/internal/l10n"
 	uitheme "github.com/Marlowick/DevTote/internal/ui/theme"
+	"github.com/Marlowick/DevTote/internal/workspace"
 )
+
+// TabOption is one open tab a side can read: its stable ID, and a label
+// that tells it apart from another tab with the same title.
+type TabOption struct {
+	ID    workspace.TabID
+	Label string
+}
+
+// TabOptions returns the tabs that hold text, labelled by title and folder
+// (or by their place among identical labels) so that duplicate titles never
+// collapse into one choice.
+func TabOptions(tabs []workspace.Tab) []TabOption {
+	out := make([]TabOption, 0, len(tabs))
+	used := make(map[string]bool, len(tabs))
+	for _, tab := range tabs {
+		if tab == nil {
+			continue
+		}
+		if _, ok := tab.(workspace.TextDocument); !ok {
+			continue
+		}
+		base := tab.Title()
+		if saver, ok := tab.(workspace.Saver); ok {
+			if loc := saver.Location(); loc != "" {
+				if dir := filepath.Dir(loc); dir != "" && dir != "." {
+					base += " — " + dir
+				}
+			}
+		}
+		label := base
+		for n := 2; used[label]; n++ {
+			label = fmt.Sprintf("%s (%d)", base, n)
+		}
+		used[label] = true
+		out = append(out, TabOption{ID: tab.ID(), Label: label})
+	}
+	return out
+}
 
 // Source is where a side's text comes from.
 type Source int
@@ -91,9 +132,14 @@ type Side struct {
 	Source Source
 	// Text is the text as typed, kept while other sources are used.
 	Text string
-	// Tab names the tab read, when Source is FromTab: its title, which the
-	// tool resolves to text through the function it is given.
-	Tab string
+	// provided records that the person or tool supplied typed text,
+	// including an empty or whitespace-only text meant as one side of a
+	// comparison. It is separate from whether Text has visible characters.
+	provided bool
+	// Tab identifies the tab read, when Source is FromTab; TabLabel is the
+	// label shown for it, including after the tab has been closed.
+	Tab      workspace.TabID
+	TabLabel string
 	// Path is the file read, when Source is FromFile.
 	Path string
 
@@ -126,12 +172,27 @@ func (s *Side) Collapse() { s.open = false }
 // IsOpen reports whether the side's editor shows.
 func (s *Side) IsOpen() bool { return s.open }
 
-// Filled reports whether the side holds text to compare.
+// Filled reports whether the side has an input to compare. An empty or
+// whitespace-only typed text is a valid input once it was provided; only a
+// side nobody supplied anything to is empty.
 func (s *Side) Filled() bool {
-	if s.Source == FromText {
-		return strings.TrimSpace(s.Text) != ""
+	switch s.Source {
+	case FromText:
+		return s.provided || s.Text != ""
+	case FromTab:
+		return s.Tab != 0
+	case FromFile:
+		return s.Path != ""
+	default:
+		return false
 	}
-	return s.Tab != "" || s.Path != ""
+}
+
+// SetTab points the side at the tab with id, shown as label.
+func (s *Side) SetTab(id workspace.TabID, label string) {
+	s.Source = FromTab
+	s.Tab = id
+	s.TabLabel = label
 }
 
 // Row builds one line of the side, for a comparison that lays both of its
@@ -141,7 +202,7 @@ func (s *Side) Filled() bool {
 // What follows the menu is the source's own: a file's name and the button
 // that picks another, a tab and the menu that picks another, or the button
 // that opens the side to type in.
-func (s *Side) Row(c *ui.Context, letter string, tabs []string, pick func()) {
+func (s *Side) Row(c *ui.Context, letter string, tabs []TabOption, pick func()) {
 	t := c.Theme()
 	ui.Row(c.Key("row-" + s.Label)).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, letter).FontSize(11).Bold().TextColor(t.TextMuted).Width(12)
@@ -183,15 +244,28 @@ func (s *Side) Row(c *ui.Context, letter string, tabs []string, pick func()) {
 				ui.Text(c, l10n.T("side.noTextTab")).FontSize(11).TextColor(t.TextMuted)
 				return
 			}
-			if s.Tab == "" {
-				s.Tab = tabs[0]
+			labels, byLabel := tabLabels(tabs)
+			if s.Tab == 0 {
+				s.Tab = tabs[0].ID
+				s.TabLabel = tabs[0].Label
 			}
-			chosen := s.Tab
-			tabSelect := ui.Select(c.Key("tab"), &chosen, tabs).Radius(uitheme.RadiusSmall).
+			selected := s.TabLabel
+			for _, opt := range tabs {
+				if opt.ID == s.Tab {
+					selected = opt.Label
+					s.TabLabel = opt.Label
+					break
+				}
+			}
+			chosen := selected
+			tabSelect := ui.Select(c.Key("tab"), &chosen, labels).Radius(uitheme.RadiusSmall).
 				Width(200).Height(28)
 			tabSelect.FontSize(12)
-			if chosen != "" {
-				s.Tab = chosen
+			if chosen != selected {
+				if id, ok := byLabel[chosen]; ok {
+					s.Tab = id
+					s.TabLabel = chosen
+				}
 			}
 		default:
 			// Typed text: the button that opens the side, which is how the
@@ -214,7 +288,18 @@ func (s *Side) Row(c *ui.Context, letter string, tabs []string, pick func()) {
 
 // filledTyped reports whether the side holds typed text, which the row says
 // in a line beside its button.
-func (s *Side) filledTyped() bool { return strings.TrimSpace(s.Text) != "" }
+func (s *Side) filledTyped() bool { return s.provided || s.Text != "" }
+
+// tabLabels returns the labels of the tab choices and the ID each names.
+func tabLabels(tabs []TabOption) ([]string, map[string]workspace.TabID) {
+	labels := make([]string, 0, len(tabs))
+	byLabel := make(map[string]workspace.TabID, len(tabs))
+	for _, opt := range tabs {
+		labels = append(labels, opt.Label)
+		byLabel[opt.Label] = opt.ID
+	}
+	return labels, byLabel
+}
 
 // sourceName is the choice the row's menu shows, kept on the side so that
 // the menu holds what the person picked.
@@ -232,7 +317,7 @@ func sourceNamed(name string) Source {
 //
 // now is the frame's clock, which times the pause after typing that
 // collapses the side.
-func (s *Side) View(c *ui.Context, now time.Time, tabs []string, pick func()) {
+func (s *Side) View(c *ui.Context, now time.Time, tabs []TabOption, pick func()) {
 	if s.open {
 		s.viewOpen(c, now, tabs, pick)
 		return
@@ -265,17 +350,21 @@ func (s *Side) viewCollapsed(c *ui.Context) {
 func (s *Side) summary() string {
 	switch s.Source {
 	case FromTab:
-		if s.Tab == "" {
+		if s.Tab == 0 {
 			return l10n.T("side.noTabChosen")
 		}
-		return l10n.Tf("side.fromTab", map[string]any{"tab": s.Tab})
+		label := s.TabLabel
+		if label == "" {
+			label = fmt.Sprintf("#%d", s.Tab)
+		}
+		return l10n.Tf("side.fromTab", map[string]any{"tab": label})
 	case FromFile:
 		if s.Path == "" {
 			return l10n.T("side.noFileChosen")
 		}
 		return baseName(s.Path)
 	}
-	if strings.TrimSpace(s.Text) == "" {
+	if !s.provided && s.Text == "" {
 		return l10n.T("side.nothingTyped")
 	}
 	lines := strings.Count(s.Text, "\n") + 1
@@ -284,7 +373,7 @@ func (s *Side) summary() string {
 
 // viewOpen builds the side with its editor, and the header that chooses its
 // source.
-func (s *Side) viewOpen(c *ui.Context, now time.Time, tabs []string, pick func()) {
+func (s *Side) viewOpen(c *ui.Context, now time.Time, tabs []TabOption, pick func()) {
 	t := c.Theme()
 	ui.Column(c.Key("side-" + s.Label)).Fill().Children(func() {
 		ui.Row(c.Key("header")).Shrink(0).Padding(4, 8).Gap(8).
@@ -335,29 +424,43 @@ func (s *Side) viewEditor(c *ui.Context, now time.Time) {
 
 	if typed := s.editor.Buffer.String(); typed != s.Text {
 		s.Text = typed
+		s.provided = true
 		s.settledAt = now.Add(settle)
 	}
 	// The pause after typing ends the side, as a press of Done would.
-	if !s.settledAt.IsZero() && !now.Before(s.settledAt) && strings.TrimSpace(s.Text) != "" {
+	if !s.settledAt.IsZero() && !now.Before(s.settledAt) && s.provided {
 		s.open = false
 	}
 }
 
 // viewTabPicker builds the choice of tab, and what to do when none is open
 // to choose.
-func (s *Side) viewTabPicker(c *ui.Context, tabs []string) {
+func (s *Side) viewTabPicker(c *ui.Context, tabs []TabOption) {
 	t := c.Theme()
 	if len(tabs) == 0 {
 		ui.Text(c, l10n.T("side.noTextTab")).FontSize(11).TextColor(t.TextMuted)
 		return
 	}
-	if s.Tab == "" {
-		s.Tab = tabs[0]
+	labels, byLabel := tabLabels(tabs)
+	if s.Tab == 0 {
+		s.Tab = tabs[0].ID
+		s.TabLabel = tabs[0].Label
 	}
-	chosen := s.Tab
-	ui.Select(c.Key("tab"), &chosen, tabs).Radius(uitheme.RadiusSmall)
-	if chosen != "" && chosen != s.Tab {
-		s.Tab = chosen
+	selected := s.TabLabel
+	for _, opt := range tabs {
+		if opt.ID == s.Tab {
+			selected = opt.Label
+			s.TabLabel = opt.Label
+			break
+		}
+	}
+	chosen := selected
+	ui.Select(c.Key("tab"), &chosen, labels).Radius(uitheme.RadiusSmall)
+	if chosen != selected {
+		if id, ok := byLabel[chosen]; ok {
+			s.Tab = id
+			s.TabLabel = chosen
+		}
 	}
 }
 
@@ -385,10 +488,11 @@ func (s *Side) ensureEditor() {
 // Set replaces the text, and opens or settles the side to match.
 func (s *Side) Set(text string) {
 	s.Text = text
+	s.provided = true
 	if s.editor != nil {
 		s.editor.Buffer.Reset(text)
 	}
-	if strings.TrimSpace(text) == "" {
+	if text == "" {
 		s.Open()
 		return
 	}
@@ -399,6 +503,20 @@ func (s *Side) Set(text string) {
 // tool starts with, or reads from a diff, rather than a person's keystroke.
 func (s *Side) SetCollapsed(text string) {
 	s.Set(text)
+	s.Collapse()
+}
+
+// SnapshotText returns the typed text and whether it was provided, for a
+// dialog that may cancel the edits made while it was open.
+func (s *Side) SnapshotText() (string, bool) { return s.Text, s.provided }
+
+// RestoreText puts back a snapshot and closes the side without treating it
+// as a new edit.
+func (s *Side) RestoreText(text string, provided bool) {
+	s.Text, s.provided = text, provided
+	if s.editor != nil {
+		s.editor.Buffer.Reset(text)
+	}
 	s.Collapse()
 }
 
@@ -420,6 +538,7 @@ func (s *Side) Body(c *ui.Context, now time.Time, height float32) {
 	}
 	if typed := s.editor.Buffer.String(); typed != s.Text {
 		s.Text = typed
+		s.provided = true
 	}
 }
 
@@ -429,15 +548,19 @@ func (s *Side) Body(c *ui.Context, now time.Time, height float32) {
 //
 // It runs on the UI thread: readTab looks at tabs already open, and
 // readFile reads a text the size the editor handles.
-func (s *Side) Resolve(readTab func(title string) (string, bool), readFile func(path string) (string, error)) (string, string) {
+func (s *Side) Resolve(readTab func(workspace.TabID) (string, bool), readFile func(path string) (string, error)) (string, string) {
 	switch s.Source {
 	case FromTab:
-		if s.Tab == "" {
+		if s.Tab == 0 {
 			return "", l10n.T("side.noTabChosen")
 		}
 		text, ok := readTab(s.Tab)
 		if !ok {
-			return "", l10n.Tf("side.tabClosed", map[string]any{"tab": s.Tab})
+			label := s.TabLabel
+			if label == "" {
+				label = fmt.Sprintf("#%d", s.Tab)
+			}
+			return "", l10n.Tf("side.tabClosed", map[string]any{"tab": label})
 		}
 		return text, ""
 	case FromFile:

@@ -202,10 +202,10 @@ type App struct {
 	// tabPick is the palette that chooses a tab to compare with, opened
 	// over the command palette.
 	tabPick commandMenu
-	// tabItems is what it lists, and tabTitles maps an item to a tab's
-	// title.
-	tabItems  []command.Item
-	tabTitles map[string]string
+	// tabItems is what it lists, and tabIDs maps an item to the stable
+	// ID of the tab it compares with.
+	tabItems []command.Item
+	tabIDs   map[string]workspace.TabID
 
 	// modePick is the palette that chooses an editor's language mode,
 	// opened by the editor's one mode command; modeTab is the editor it
@@ -708,10 +708,22 @@ func (a *App) emptyView(c *ui.Context) {
 		ui.Text(c, l10n.Tf("app.empty.body", map[string]any{"mod": modifierName()})).
 			FontSize(theme.TextBody).TextColor(t.TextMuted).TextAlign(ui.Center).
 			MaxWidth(440).Wrap()
-		create := ui.PrimaryButton(c.Key("empty-new"), l10n.T("command.newTab.title")).Height(32)
-		if create.Clicked() {
-			a.open(a.defaultTool)
-		}
+		ui.Row(c.Key("empty-actions")).Gap(8).AlignItems(ui.Center).Children(func() {
+			create := ui.PrimaryButton(c.Key("empty-new"), l10n.T("command.newTab.title")).Height(32)
+			if create.Clicked() {
+				// The empty state opens the same plain editor as the + button
+				// and Cmd/Ctrl+T, not whichever tool was used last.
+				a.newEditor()
+			}
+			open := ui.Button(c.Key("empty-open"), l10n.T("command.openFile.title")).Height(32)
+			if open.Clicked() {
+				a.openFile()
+			}
+			browse := ui.Button(c.Key("empty-browse"), l10n.T("command.palette.title")).Height(32)
+			if browse.Clicked() {
+				a.openPalette()
+			}
+		})
 	})
 }
 
